@@ -7185,6 +7185,13 @@ function mcSnapshotGkSegmento(periodoLabel) {
   if (!gkId) return;
   const segData={};
   MC_FIELDS.forEach(f=>segData[f]=mcData[f]||0);
+  // Segmento sem NENHUM lance não vira scout. Trocar a goleira perto do fim
+  // do 1º tempo e em seguida iniciar o 2º fazia dois snapshots: o da que
+  // saiu (com dados) e o da que entrou, ainda zerado. O zerado virava um
+  // scout fantasma — contava como partida disputada, sem nada dentro, e
+  // puxava a média dela. Era a sequência mais banal do jogo.
+  const totalSeg = MC_FIELDS.reduce((a,f)=>a+(segData[f]||0),0);
+  if (totalSeg === 0) return;
   mcGkSegmentos.push({gkId,periodoLabel:periodoLabel||`${mcPeriodo}T`,data:segData});
   mcUpdateGkInfo();
 }
@@ -7245,7 +7252,11 @@ function mcEncerrar() {
     finalSegmentos.push({gkId,periodoLabel:`${mcPeriodo}T`,data:curData,notaFinal:mcNotaAtual});
   }
   const totalAll=finalSegmentos.reduce((a,s)=>a+MC_FIELDS.reduce((b,f)=>b+(s.data[f]||0),0),0);
-  if (totalAll===0&&finalSegmentos.length===0){toast('Nenhum evento registrado','error');return;}
+  // Nada registrado é nada registrado, mesmo com um segmento na lista: a
+  // condição antiga exigia a lista VAZIA também, e a linha acima acabara de
+  // colocar um segmento zerado nela, então encerrar sem marcar nenhum lance
+  // salvava um scout em branco em vez de avisar.
+  if (totalAll===0){toast('Nenhum evento registrado','error');return;}
   if (!confirm(`Encerrar o jogo e salvar ${finalSegmentos.length} scout(s)?`)) return;
   if (mcRunning) mcToggleTimer();
   // Store pending for post-game modal
@@ -13757,7 +13768,7 @@ if ('serviceWorker' in navigator) {
 }
 
 // Versão do app (bate com o cache do Service Worker). Atualize junto com sw.js.
-const APP_VERSION = 'v182';
+const APP_VERSION = 'v183';
 try {
   const _vEl = document.getElementById('app-version');
   if (_vEl) _vEl.textContent = APP_VERSION;
