@@ -15,7 +15,12 @@ on:
 
 jobs:
   suite:
-    runs-on: ubuntu-latest
+    # Fixo em 24.04, nao 'latest'. O runner do GitHub passou para o Ubuntu
+    # 26.04 e o Playwright 1.56.1 nao conhece esse sistema: a instalacao do
+    # Chromium aborta antes de qualquer teste rodar. Versao do navegador e
+    # versao do sistema andam juntas; deixar as duas flutuarem quebra a
+    # suite num dia em que ninguem mexeu em nada.
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
