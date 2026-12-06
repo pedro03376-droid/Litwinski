@@ -9833,6 +9833,12 @@ async function authLogin() {
   }
   if (btn) { btn.disabled = true; btn.textContent = 'Entrando…'; }
 
+  // Depois de alguns segundos sem resposta, explica a demora em vez de
+  // deixar o treinador olhando para "Entrando…" achando que travou.
+  const _avisoAcordando = setTimeout(() => {
+    if (btn) btn.textContent = 'Acordando o servidor…';
+  }, 6000);
+
   try {
     const result = await apiLogin(email, pass);
     if (result) {
@@ -9853,10 +9859,19 @@ async function authLogin() {
       document.getElementById('auth-pass').value = '';
     }
   } catch(e) {
-    errEl.textContent = 'Erro de conexão com o servidor. Verifique sua internet.';
+    // Culpa do servidor não vira culpa do treinador. A mensagem diz o que
+    // houve e o que fazer, em vez de mandar conferir uma senha que está certa.
+    if (e && e.servidorForaDoAr) {
+      errEl.textContent = e.demorou
+        ? 'O servidor demorou demais para responder. Ele hiberna quando fica sem uso e pode levar até um minuto para acordar — tente de novo em instantes. Sua senha não é o problema.'
+        : 'Não foi possível falar com o servidor agora. Tente de novo em instantes; sua senha não é o problema.';
+    } else {
+      errEl.textContent = 'Erro de conexão com o servidor. Verifique sua internet.';
+    }
     errEl.style.display = 'block';
   } finally {
     if (btn) { btn.disabled = false; btn.textContent = 'Entrar'; }
+    clearTimeout(_avisoAcordando);
     _loginBusy = false;
   }
 }
@@ -12104,13 +12119,38 @@ function backendDisconnect() {
   toast('Backend desconectado.', 'info');
 }
 
+// Devolve os dados quando entra, null quando a credencial está REALMENTE
+// errada, e lança com `servidorForaDoAr` quando o problema é do servidor.
+// A distinção não é preciosismo: o backend hiberna no plano gratuito e
+// demora quase um minuto para acordar, devolvendo 502/503 nesse meio-tempo.
+// Antes, qualquer resposta diferente de 200 virava "email ou senha
+// incorretos" — o treinador lia que errou a senha, tentava de novo, e no
+// fim trocava uma senha que estava certa.
 async function apiLogin(email, password) {
-  const res = await fetch(_API_URL + '/auth/login', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ email, password }),
-  });
-  if (!res.ok) return null;
+  let res;
+  try {
+    res = await fetch(_API_URL + '/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email, password }),
+      // Sem isto o botão fica em "Entrando…" indefinidamente. 75s cobre o
+      // despertar medido (~52s) com folga.
+      signal: (typeof AbortSignal !== 'undefined' && AbortSignal.timeout)
+        ? AbortSignal.timeout(75000) : undefined,
+    });
+  } catch (e) {
+    const err = new Error(e && e.name === 'TimeoutError' ? 'tempo esgotado' : 'falha de rede');
+    err.servidorForaDoAr = true;
+    err.demorou = !!(e && e.name === 'TimeoutError');
+    throw err;
+  }
+  // Só 401/403 significam credencial errada. Todo o resto é o servidor.
+  if (res.status === 401 || res.status === 403) return null;
+  if (!res.ok) {
+    const err = new Error('servidor respondeu ' + res.status);
+    err.servidorForaDoAr = true;
+    throw err;
+  }
   const data = await res.json();
   const payload = data?.data || data || {};
   // Backend returns snake_case access_token (wrapped in {data}); tolerate both.
@@ -13768,7 +13808,7 @@ if ('serviceWorker' in navigator) {
 }
 
 // Versão do app (bate com o cache do Service Worker). Atualize junto com sw.js.
-const APP_VERSION = 'v183';
+const APP_VERSION = 'v184';
 try {
   const _vEl = document.getElementById('app-version');
   if (_vEl) _vEl.textContent = APP_VERSION;
