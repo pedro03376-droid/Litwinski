@@ -2343,3 +2343,19 @@ body.theme-light {
     background: var(--card) !important;
   }
 }
+
+/* ── Grupo "Sistema" no menu ───────────────────────────────────────────
+   Oito itens de configuração ficavam sempre abertos no fim do menu e
+   empurravam para fora da tela o que se usa todo dia. Agora são um item
+   que abre. O botão herda a aparência de .nav-item para não parecer outra
+   coisa — ele navega como os outros, só que para dentro. */
+.nav-grupo {
+  width: 100%; background: none; font: inherit; text-align: left;
+  color: inherit; cursor: pointer;
+}
+.nav-grupo-seta { margin-left: auto; flex-shrink: 0; transition: transform .18s; opacity: .7; }
+.nav-grupo[aria-expanded="true"] .nav-grupo-seta { transform: rotate(90deg); }
+/* Recuo sutil: deixa claro que o que está dentro pertence ao grupo. */
+.nav-grupo-itens .nav-item { padding-left: 26px; }
+body.sidebar-collapsed .nav-grupo-itens .nav-item { padding-left: 0; }
+body.sidebar-collapsed .nav-grupo-seta { display: none; }

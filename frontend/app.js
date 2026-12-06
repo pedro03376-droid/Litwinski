@@ -622,6 +622,33 @@ function _today() { return new Date().toISOString().slice(0, 10); }
 function _seasons() { return DB.seasons.slice().sort((a, b) => String(b.inicio || '').localeCompare(String(a.inicio || ''))); }
 function _activeSeason() { return DB.seasons.find(s => s.active) || null; }
 
+/* ── O grupo "Sistema" do menu ─────────────────────────────────────── */
+const _NAV_SISTEMA_KEY = 'gkhub_nav_sistema';
+function _navSistemaAberto() {
+  try { return localStorage.getItem(_NAV_SISTEMA_KEY) === '1'; } catch (e) { return false; }
+}
+function _navSistemaAplicar(aberto) {
+  const cx = document.getElementById('nav-sistema');
+  const bt = document.getElementById('nav-sistema-btn');
+  if (!cx || !bt) return;
+  cx.hidden = !aberto;
+  bt.setAttribute('aria-expanded', aberto ? 'true' : 'false');
+}
+function toggleNavSistema() {
+  const novo = !_navSistemaAberto();
+  try { localStorage.setItem(_NAV_SISTEMA_KEY, novo ? '1' : '0'); } catch (e) {}
+  _navSistemaAplicar(novo);
+}
+// Estar numa página de dentro do grupo e o grupo fechado deixaria o menu
+// sem marcar onde o usuário está. Nesse caso abre, sem gravar preferência:
+// é correção de contexto, não escolha dele.
+function _navSistemaSincronizar(page) {
+  const cx = document.getElementById('nav-sistema');
+  if (!cx) return;
+  const dentro = !!cx.querySelector('[data-page="' + page + '"]');
+  _navSistemaAplicar(dentro ? true : _navSistemaAberto());
+}
+
 function updateTopbarSeason() {
   const el = document.getElementById('topbar-season');
   if (!el) return;
@@ -649,6 +676,278 @@ function iniciarTemporada() {
   updateTopbarSeason();
   renderSeasonManager();
   toast('Temporada "' + nome + '" iniciada! 🏁', 'success');
+}
+
+/* ═══════════════════════════════════════════════════════════════════════
+   RETROSPECTIVA DA TEMPORADA
+
+   Uma retrospectiva só vale se cada número tiver saído de algo que foi
+   medido. Nenhum card é preenchido por estimativa: onde faltou registro,
+   o card DIZ que faltou, em vez de mostrar zero com cara de resultado.
+   É o mesmo princípio dos mapas — e aqui a tentação é maior, porque uma
+   retrospectiva bonita e vazia passa despercebida.
+   ═══════════════════════════════════════════════════════════════════════ */
+
+// Mesma regra de filtro que o app já usa em outros lugares: por seasonId
+// e, para registro antigo sem a marca, pelo intervalo de datas.
+function _dadosDaTemporada(s) {
+  if (!s) return null;
+  const dentro = (d) => d && d >= (s.inicio || '') && (!s.fim || d <= s.fim);
+  const partidas = DB.partidas.filter(p => p.seasonId === s.id || (!p.seasonId && dentro(p.data)));
+  const ids = new Set(partidas.map(p => p.id));
+  const scouts = DB.scouts.filter(x => ids.has(x.partidaId));
+  const soma = (k) => scouts.reduce((a, x) => a + (+x[k] || 0), 0);
+
+  const comPlacar = partidas.filter(p => p.gf != null && p.gc != null);
+  const v = comPlacar.filter(p => +p.gf > +p.gc).length;
+  const e = comPlacar.filter(p => +p.gf === +p.gc).length;
+  const d = comPlacar.filter(p => +p.gf < +p.gc).length;
+
+  const defesas = soma('dad') + soma('dae') + soma('dbd') + soma('dbe') + soma('dc') + soma('d1x1');
+  const gols = soma('gda') + soma('gfa') + soma('gpe') + soma('gfl');
+  const cleanSheets = comPlacar.filter(p => +p.gc === 0).length;
+
+  // Notas por goleira, só de quem tem jogo suficiente para a média dizer algo.
+  const porGk = {};
+  scouts.forEach(x => {
+    const n = calcPerformance(x);
+    if (n === null || !x.goalkeeperId) return;
+    (porGk[x.goalkeeperId] = porGk[x.goalkeeperId] || []).push(n);
+  });
+  const ranking = Object.keys(porGk).map(id => {
+    const arr = porGk[id];
+    const g = DB.goleiras.find(x => x.id === id);
+    return { id, nome: g ? g.nome : '—', jogos: arr.length,
+             media: Math.round((arr.reduce((a, b) => a + b, 0) / arr.length) * 10) / 10,
+             arr };
+  }).sort((a, b) => b.media - a.media);
+
+  // Evolução: primeira metade contra a segunda, só com 4+ jogos.
+  const evolucao = ranking.filter(r => r.jogos >= 4).map(r => {
+    const meio = Math.ceil(r.arr.length / 2);
+    const ini = r.arr.slice(0, meio), fim = r.arr.slice(-meio);
+    const m = a => a.reduce((x, y) => x + y, 0) / a.length;
+    return { nome: r.nome, delta: Math.round((m(fim) - m(ini)) * 10) / 10, jogos: r.jogos };
+  }).sort((a, b) => b.delta - a.delta);
+
+  const zonas = { ae: soma('gzae'), c: soma('gzc'), ad: soma('gzad'), be: soma('gzbe'), bd: soma('gzbd') };
+  const zTot = Object.values(zonas).reduce((a, b) => a + b, 0);
+  const zPior = zTot ? Object.keys(zonas).sort((a, b) => zonas[b] - zonas[a])[0] : null;
+
+  const origens = { um: soma('go1x1'), cur: soma('gocur'), med: soma('gomed'), lon: soma('golon') };
+  const oTot = Object.values(origens).reduce((a, b) => a + b, 0);
+  const oMaior = oTot ? Object.keys(origens).sort((a, b) => origens[b] - origens[a])[0] : null;
+
+  const peC = soma('dpc'), peT = peC + soma('dpe');
+  const maoC = soma('dmc'), maoT = maoC + soma('dme');
+
+  // Melhor atuação individual da temporada.
+  let melhor = null;
+  scouts.forEach(x => {
+    const n = calcPerformance(x);
+    if (n === null) return;
+    if (!melhor || n > melhor.nota) {
+      const p = partidas.find(y => y.id === x.partidaId);
+      const g = DB.goleiras.find(y => y.id === x.goalkeeperId);
+      melhor = { nota: n, nome: g ? g.nome : '—', adversario: p ? p.adversario : '—', data: p ? p.data : '' };
+    }
+  });
+
+  const treinos = (DB.load('tp_sessions') || []).filter(t => dentro(t.date)).length;
+  const reacoes = DB.reacao_hist.filter(h => dentro(new Date(h.ts).toISOString().slice(0, 10))).length;
+  const lesoes = DB.lesoes.filter(l => dentro(l.data || l.inicio)).length;
+  const penal = DB.penaltis.filter(p => p.seasonId === s.id).length;
+
+  return { s, partidas, scouts, v, e, d, comPlacar: comPlacar.length,
+           aprov: comPlacar.length ? Math.round(((v + e * 0.5) / comPlacar.length) * 100) : null,
+           defesas, gols, cleanSheets, ranking, evolucao,
+           zonas, zTot, zPior, origens, oTot, oMaior,
+           pePct: peT ? Math.round(peC / peT * 100) : null, peT,
+           maoPct: maoT ? Math.round(maoC / maoT * 100) : null, maoT,
+           melhor, treinos, reacoes, lesoes, penal };
+}
+
+const _RETRO_Z = { ae: 'alta esquerda', ad: 'alta direita', c: 'central', be: 'baixa esquerda', bd: 'baixa direita' };
+const _RETRO_O = { um: 'no 1x1', cur: 'de curta distância', med: 'de média distância', lon: 'de longa distância' };
+
+let _retroIdx = 0, _retroCards = [];
+
+function _retroCard(titulo, valor, sub, rodape, cor) {
+  return { titulo, valor, sub, rodape, cor: cor || 'var(--primary-text)' };
+}
+
+function _retroMontar(D) {
+  const c = [];
+  const s = D.s;
+  const periodo = (s.inicio || '—') + (s.fim ? ' a ' + s.fim : ' até hoje');
+  c.push(_retroCard(s.nome, D.partidas.length, D.partidas.length === 1 ? 'partida' : 'partidas',
+    periodo, 'var(--primary-text)'));
+
+  if (D.comPlacar) {
+    c.push(_retroCard('A campanha', D.aprov + '%', 'de aproveitamento',
+      D.v + ' vitória(s) · ' + D.e + ' empate(s) · ' + D.d + ' derrota(s)', 'var(--success)'));
+  } else {
+    c.push(_retroCard('A campanha', '—', 'sem placar registrado',
+      'Os jogos existem, mas sem gols marcados e sofridos não dá para calcular aproveitamento.', 'var(--muted)'));
+  }
+
+  if (D.defesas + D.gols > 0) {
+    const taxa = Math.round(D.defesas / (D.defesas + D.gols) * 100);
+    c.push(_retroCard('Defesas', D.defesas, 'defesas no ano',
+      taxa + '% das finalizações pararam nela · ' + D.gols + ' gol(s) sofrido(s)', 'var(--primary-text)'));
+    if (D.cleanSheets) {
+      c.push(_retroCard('Jogos sem sofrer gol', D.cleanSheets,
+        D.cleanSheets === 1 ? 'clean sheet' : 'clean sheets',
+        'em ' + D.comPlacar + ' jogo(s) com placar registrado', 'var(--success)'));
+    }
+  } else {
+    c.push(_retroCard('Defesas', '—', 'sem scout registrado',
+      'Nenhum lance foi registrado nesta temporada — sem isso não há o que resumir aqui.', 'var(--muted)'));
+  }
+
+  const top = D.ranking.filter(r => r.jogos >= 3)[0];
+  if (top) {
+    c.push(_retroCard('A goleira da temporada', top.media, 'de nota média',
+      top.nome + ' · ' + top.jogos + ' jogo(s) analisado(s)', 'var(--warning)'));
+  } else if (D.ranking.length) {
+    c.push(_retroCard('A goleira da temporada', '—', 'amostra pequena demais',
+      'Ninguém chegou a 3 jogos analisados. Uma média com menos que isso diz mais sobre o acaso que sobre ela.', 'var(--muted)'));
+  }
+
+  const ev = D.evolucao[0];
+  if (ev && ev.delta > 0) {
+    c.push(_retroCard('Quem mais cresceu', '+' + ev.delta, 'pontos de nota',
+      ev.nome + ' — comparando o começo e o fim da temporada (' + ev.jogos + ' jogos)', 'var(--success)'));
+  }
+
+  if (D.zTot) {
+    const n = D.zonas[D.zPior];
+    c.push(_retroCard('Onde a bola mais entrou', _RETRO_Z[D.zPior], Math.round(n / D.zTot * 100) + '% dos gols',
+      n + ' de ' + D.zTot + ' gols com a zona anotada. É o canto para treinar.', 'var(--error)'));
+  }
+  if (D.oTot) {
+    const n = D.origens[D.oMaior];
+    c.push(_retroCard('De onde vieram os gols', _RETRO_O[D.oMaior], Math.round(n / D.oTot * 100) + '% deles',
+      n + ' de ' + D.oTot + ' gols com a origem anotada.', 'var(--error)'));
+  }
+  if (!D.zTot && !D.oTot && D.gols > 0) {
+    c.push(_retroCard('Onde a bola entrou', '—', 'sem detalhe anotado',
+      'Os ' + D.gols + ' gols foram contados, mas sem zona nem origem. Marcando os dois no Match Center, no ano que vem este card vira plano de treino.', 'var(--muted)'));
+  }
+
+  if (D.peT || D.maoT) {
+    const partes = [];
+    if (D.peT) partes.push('pé ' + D.pePct + '% (' + D.peT + ')');
+    if (D.maoT) partes.push('mão ' + D.maoPct + '% (' + D.maoT + ')');
+    const melhorLado = (D.pePct != null && D.maoPct != null)
+      ? (D.pePct >= D.maoPct ? D.pePct + '%' : D.maoPct + '%')
+      : (D.pePct != null ? D.pePct + '%' : D.maoPct + '%');
+    c.push(_retroCard('Saída de bola', melhorLado, 'de precisão no melhor lado',
+      partes.join(' · '), 'var(--primary-text)'));
+  }
+
+  if (D.melhor) {
+    c.push(_retroCard('A melhor atuação', D.melhor.nota, 'de nota',
+      D.melhor.nome + ' contra ' + D.melhor.adversario + (D.melhor.data ? ' em ' + formatDate(D.melhor.data) : ''), 'var(--warning)'));
+  }
+
+  const trabalho = [];
+  if (D.treinos) trabalho.push(D.treinos + ' treino(s)');
+  if (D.reacoes) trabalho.push(D.reacoes + ' série(s) de reação');
+  if (D.penal) trabalho.push(D.penal + ' cobrança(s) mapeada(s)');
+  if (trabalho.length) {
+    c.push(_retroCard('O trabalho de bastidor', trabalho[0].split(' ')[0], trabalho[0].split(' ').slice(1).join(' '),
+      trabalho.slice(1).join(' · ') || 'o que não aparece na súmula', 'var(--primary-text)'));
+  }
+  if (D.lesoes) {
+    c.push(_retroCard('Lesões no período', D.lesoes, D.lesoes === 1 ? 'registro' : 'registros',
+      'Disponibilidade é parte do desempenho — vale olhar junto com a carga de treino.', 'var(--warning)'));
+  }
+
+  c.push(_retroCard('Fim de temporada', '🏁', s.nome + ' encerrada',
+    'Os dados continuam todos aqui. A nova temporada começa com a folha limpa, sem apagar nada.', 'var(--success)'));
+  return c;
+}
+
+function abrirRetrospectiva(seasonId) {
+  const s = DB.seasons.find(x => x.id === seasonId) || _activeSeason();
+  if (!s) { toast('Nenhuma temporada para resumir.', 'info'); return; }
+  const D = _dadosDaTemporada(s);
+  _retroCards = _retroMontar(D);
+  _retroIdx = 0;
+  let modal = document.getElementById('retro-modal');
+  if (!modal) {
+    modal = document.createElement('div');
+    modal.id = 'retro-modal'; modal.className = 'modal-backdrop';
+    document.body.appendChild(modal);
+  }
+  modal.innerHTML = `<div class="modal" style="max-width:420px;">
+      <div class="modal-header">
+        <span class="modal-title">Retrospectiva — ${_esc(s.nome)}</span>
+        <button class="modal-close" onclick="closeModal('retro-modal')" aria-label="Fechar">&times;</button>
+      </div>
+      <div class="modal-body" id="retro-body"></div>
+    </div>`;
+  openModal('retro-modal');
+  _retroRender();
+}
+
+function retroIr(delta) {
+  _retroIdx = Math.max(0, Math.min(_retroCards.length - 1, _retroIdx + delta));
+  _retroRender();
+}
+
+function _retroRender() {
+  const body = document.getElementById('retro-body');
+  if (!body || !_retroCards.length) return;
+  const c = _retroCards[_retroIdx];
+  const ultimo = _retroIdx === _retroCards.length - 1;
+  const pontos = _retroCards.map((_, i) =>
+    `<span style="width:${i === _retroIdx ? 18 : 6}px;height:6px;border-radius:3px;background:${i === _retroIdx ? 'var(--primary-text)' : 'var(--border-h)'};transition:width .2s;"></span>`).join('');
+  body.innerHTML = `
+    <div style="min-height:260px;display:flex;flex-direction:column;justify-content:center;text-align:center;padding:12px 4px;">
+      <div style="font-size:12px;font-weight:700;letter-spacing:1px;text-transform:uppercase;color:var(--muted);">${_esc(c.titulo)}</div>
+      <div style="font-size:${String(c.valor).length > 8 ? 30 : 56}px;font-weight:800;line-height:1.05;margin:10px 0 4px;color:${c.cor};">${_esc(String(c.valor))}</div>
+      <div style="font-size:15px;font-weight:600;">${_esc(c.sub)}</div>
+      <div style="font-size:12px;color:var(--muted);margin-top:12px;line-height:1.5;">${_esc(c.rodape)}</div>
+    </div>
+    <div style="display:flex;justify-content:center;gap:5px;align-items:center;margin:10px 0 14px;">${pontos}</div>
+    <div style="display:flex;gap:8px;">
+      <button class="btn btn-secondary" style="flex:1;" onclick="retroIr(-1)" ${_retroIdx === 0 ? 'disabled' : ''}>← Voltar</button>
+      ${ultimo
+        ? `<button class="btn btn-primary" style="flex:2;" onclick="iniciarTemporadaDepoisDaRetro()">Começar nova temporada</button>`
+        : `<button class="btn btn-primary" style="flex:1;" onclick="retroIr(1)">Próximo →</button>`}
+    </div>
+    <button class="btn btn-ghost btn-sm" style="width:100%;margin-top:8px;" onclick="exportarRetrospectiva()">
+      <svg class=ic><use href=#i-printer></use></svg> Salvar como texto</button>`;
+}
+
+function iniciarTemporadaDepoisDaRetro() {
+  closeModal('retro-modal');
+  iniciarTemporada();
+}
+
+// Texto simples para colar num grupo ou guardar: a retrospectiva não pode
+// viver só dentro do app.
+function exportarRetrospectiva() {
+  const linhas = _retroCards.map(c => `${c.titulo}: ${c.valor} ${c.sub}\n  ${c.rodape}`);
+  const txt = linhas.join('\n\n');
+  try {
+    if (navigator.clipboard) { navigator.clipboard.writeText(txt); toast('Retrospectiva copiada.', 'success'); return; }
+  } catch (e) {}
+  _csvBaixar('retrospectiva.txt', [[txt]]);
+}
+
+function encerrarTemporadaComRetro(id) {
+  const s = DB.seasons.find(x => x.id === id) || _activeSeason();
+  if (!s) { toast('Nenhuma temporada ativa para encerrar.', 'info'); return; }
+  if (!confirm('Encerrar a temporada "' + s.nome + '" e ver a retrospectiva?\n\nNenhum dado é apagado.')) return;
+  s.active = false; s.fim = s.fim || _today();
+  DB.saveSeasons(DB.seasons);
+  try { cloudSet('seasons', s); } catch (e) {}
+  try { logAudit('Temporada', 'Encerrou a temporada "' + s.nome + '"'); } catch (e) {}
+  updateTopbarSeason();
+  abrirRetrospectiva(s.id);
 }
 
 function encerrarTemporada(id) {
@@ -732,7 +1031,10 @@ function renderSeasonManager() {
       </div>
       <div style="font-size:11px;color:var(--muted);margin-top:4px;">Início: ${fmt(s.inicio)} · Fim: ${fmt(s.fim)}</div>
       <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:10px;">
-        ${!s.active ? `<button class="btn btn-sm btn-primary" onclick="ativarTemporada('${s.id}')">Ativar</button>` : `<button class="btn btn-sm btn-secondary" onclick="encerrarTemporada('${s.id}')">Encerrar</button>`}
+        ${!s.active
+          ? `<button class="btn btn-sm btn-primary" onclick="ativarTemporada('${s.id}')">Ativar</button>
+             <button class="btn btn-sm btn-secondary" onclick="abrirRetrospectiva('${s.id}')">Retrospectiva</button>`
+          : `<button class="btn btn-sm btn-secondary" onclick="encerrarTemporadaComRetro('${s.id}')">Encerrar e ver retrospectiva</button>`}
         <button class="btn btn-sm btn-ghost" onclick="renomearTemporada('${s.id}')">Renomear</button>
         <button class="btn btn-sm btn-ghost" onclick="excluirTemporada('${s.id}')" style="color:var(--error);">Excluir</button>
       </div>
@@ -1375,6 +1677,7 @@ function navigate(page) {
   document.querySelector(`[data-page="${page}"]`)?.classList.add('active');
   document.getElementById('topbar-title').textContent = pageTitles[page] || page;
   document.getElementById('sidebar').classList.remove('open');
+  _navSistemaSincronizar(page);
   // Sair do Match Center com a pergunta "onde entrou?" aberta deixaria o
   // botão flutuante escondido no app inteiro. Fecha a pergunta e devolve.
   const _zc = document.getElementById('mc-zona-gol-card');
@@ -14735,7 +15038,7 @@ if ('serviceWorker' in navigator) {
 }
 
 // Versão do app (bate com o cache do Service Worker). Atualize junto com sw.js.
-const APP_VERSION = 'v191';
+const APP_VERSION = 'v192';
 try {
   const _vEl = document.getElementById('app-version');
   if (_vEl) _vEl.textContent = APP_VERSION;
