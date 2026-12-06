@@ -4346,8 +4346,100 @@ const REACAO_MODES = {
   gonogo:     { label: 'Vai / Não-vai', icon: '🚦', rounds: 8, ref: 400, acc: true, desc: 'Toque no VERDE (vai) e NÃO toque no VERMELHO (segure). Treina inibição e tomada de decisão.' },
   escolha:    { label: 'Escolha', icon: '🔀', rounds: 6, ref: 430, acc: true, desc: 'A bola tem cor: 🔵 AZUL toque à ESQUERDA, 🔴 VERMELHA à DIREITA (Lei de Hick — decidir custa tempo).' },
   periferico: { label: 'Periférica', icon: '👁️', rounds: 6, ref: 320, desc: 'Olhe no ponto central e toque o alvo que piscar na borda. Treina a visão periférica.' },
+  // ── Modos de quadra: o estímulo é para o CORPO, não para o dedo ─────
+  cantos:    { label: "Cantos do gol", icon: "🥅", rounds: 8, ref: 700, acc: true, quadra: true, pronto: false,
+    zonas: true,
+    desc: 'Acende um canto da baliza (as mesmas 5 zonas do heatmap) e ela cai naquele canto. Com o corpo, o tempo inclui o deslocamento — por isso a referência é bem maior que a de um toque de dedo.' },
+  audio:     { label: "Comando por áudio", icon: "🔊", rounds: 8, ref: 420, acc: true, quadra: true, pronto: false,
+    audio: true, zonas: true,
+    desc: 'O comando vem falado ("esquerda alta", "baixa direita"). Dá para treinar de costas para a tela, ou somar carga quando ela já está olhando a bola.' },
+  sequencia: { label: "Sequência", icon: "🔢", rounds: 5, ref: 2200, acc: true, quadra: true, pronto: false,
+    zonas: true, seq: true,
+    desc: 'Dois ou três cantos em ordem; ela repete na mesma ordem. Treina memória de trabalho sob pressão, não só reflexo.' },
+  engano:    { label: "Estímulo com engano", icon: "🔁", rounds: 8, ref: 820, acc: true, quadra: true, pronto: false,
+    zonas: true, engana: true,
+    desc: 'Acende um canto e troca no último instante. Treina parar e corrigir — o que acontece em desvio e rebote.' },
 };
+
+/* ── Como o tempo é medido ─────────────────────────────────────────────
+   Isto NÃO é detalhe de interface: um tempo medido pelo dedo da goleira na
+   tela e um tempo medido pelo técnico encerrando o lance são grandezas
+   diferentes — o segundo carrega a reação do próprio técnico e o
+   deslocamento dela. Misturar os dois num mesmo recorde faria a atleta
+   "piorar" ao trocar de método. Por isso a medição entra na CHAVE do
+   recorde e no histórico, e os rankings nunca cruzam as duas.          */
+const REACAO_MEDICAO = {
+  toque:    { rot: 'Ela toca na tela',   desc: 'Reação pura, sentada ou de pé junto ao aparelho.' },
+  tecnico:  { rot: 'Você encerra',       desc: 'Toque em qualquer lugar quando ela completar o movimento. Inclui o deslocamento dela e a sua própria reação.' },
+  estimulo: { rot: 'Só estímulo',        desc: 'Sem cronômetro: a ferramenta comanda a série e conta as repetições.' },
+};
+// As zonas do canto espelham as do heatmap, de propósito: o que ela treina
+// e o que o relatório mede passam a falar a mesma língua.
+const REACAO_ZONAS = [
+  { k:'ae', rot:'ALTA<br>ESQUERDA', fala:'alta esquerda', col:0, row:0 },
+  { k:'c',  rot:'CENTRAL',          fala:'central',       col:1, row:0 },
+  { k:'ad', rot:'ALTA<br>DIREITA',  fala:'alta direita',  col:2, row:0 },
+  { k:'be', rot:'BAIXA<br>ESQUERDA',fala:'baixa esquerda',col:0, row:1 },
+  { k:'bd', rot:'BAIXA<br>DIREITA', fala:'baixa direita', col:2, row:1 },
+];
 let _reac = { gkId: '', mode: 'reflexo', round: 0, times: [], errors: 0, running: false, waiting: false, target: -1, color: '', isGo: true, startTs: 0, lights: 0, phase: '', timers: [] };
+
+/* ── Som ───────────────────────────────────────────────────────────────
+   Bipe por Web Audio (toca na hora, sem baixar arquivo) e, quando o
+   aparelho tem voz em português, o comando falado. Sem voz, o bipe cobre:
+   melhor um sinal que todos ouvem do que um recurso que falha em metade
+   dos celulares no meio do treino.                                     */
+let _reacAudioCtx = null;
+function _reacBipe(freq, ms) {
+  try {
+    _reacAudioCtx = _reacAudioCtx || new (window.AudioContext || window.webkitAudioContext)();
+    if (_reacAudioCtx.state === 'suspended') _reacAudioCtx.resume();
+    const o = _reacAudioCtx.createOscillator(), g = _reacAudioCtx.createGain();
+    o.type = 'sine'; o.frequency.value = freq || 880;
+    g.gain.setValueAtTime(0.0001, _reacAudioCtx.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.35, _reacAudioCtx.currentTime + 0.01);
+    g.gain.exponentialRampToValueAtTime(0.0001, _reacAudioCtx.currentTime + (ms || 120) / 1000);
+    o.connect(g); g.connect(_reacAudioCtx.destination);
+    o.start(); o.stop(_reacAudioCtx.currentTime + (ms || 120) / 1000 + 0.02);
+  } catch (e) {}
+}
+function _reacVozDisponivel() {
+  try {
+    return !!(window.speechSynthesis && speechSynthesis.getVoices().some(v => /^pt/i.test(v.lang)));
+  } catch (e) { return false; }
+}
+function _reacFala(texto) {
+  if (!_reacVozDisponivel()) { _reacBipe(880, 120); return false; }
+  try {
+    speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(texto);
+    u.lang = 'pt-BR'; u.rate = 1.15; u.volume = 1;
+    const v = speechSynthesis.getVoices().find(x => /^pt/i.test(x.lang));
+    if (v) u.voice = v;
+    speechSynthesis.speak(u);
+    return true;
+  } catch (e) { _reacBipe(880, 120); return false; }
+}
+
+/* ── Tela cheia e tela acesa ───────────────────────────────────────────
+   Numa série de oito repetições com intervalo sorteado, o celular apagaria
+   sozinho no meio. O Wake Lock evita isso; onde não existe, a série ainda
+   roda — só exige que o aparelho esteja com o tempo de tela alto.      */
+let _reacWakeLock = null;
+async function _reacManterAcesa(ligar) {
+  try {
+    if (ligar) {
+      if ('wakeLock' in navigator && !_reacWakeLock) _reacWakeLock = await navigator.wakeLock.request('screen');
+    } else if (_reacWakeLock) { await _reacWakeLock.release(); _reacWakeLock = null; }
+  } catch (e) { _reacWakeLock = null; }
+}
+async function _reacTelaCheia(ligar) {
+  const el = document.getElementById('reacao-quadra');
+  try {
+    if (ligar && el && el.requestFullscreen) await el.requestFullscreen();
+    else if (!ligar && document.fullscreenElement) await document.exitFullscreen();
+  } catch (e) { /* sem tela cheia o modo ainda funciona, só menor */ }
+}
 
 function _reacClear() { (_reac.timers || []).forEach(t => clearTimeout(t)); _reac.timers = []; }
 function reacaoStop() { _reacClear(); _reac.running = false; }
@@ -4472,7 +4564,9 @@ function renderReacao() {
   const cfg = REACAO_MODES[_reac.mode];
   const gkOpts = DB.goleiras.map(g => `<option value="${g.id}" ${g.id === _reac.gkId ? 'selected' : ''}>${_esc(g.nome)}</option>`).join('');
   const modeSel = `<select class="form-select" style="width:100%;margin-bottom:8px;" onchange="reacaoMode(this.value)" ${_reac.running ? 'disabled' : ''}>` +
-    Object.keys(REACAO_MODES).map(k => `<option value="${k}" ${_reac.mode === k ? 'selected' : ''}>${REACAO_MODES[k].icon} ${REACAO_MODES[k].label}</option>`).join('') +
+    // Modo sem motor não aparece no seletor: melhor ausente do que presente
+    // e quebrado na mão de quem está treinando.
+    Object.keys(REACAO_MODES).filter(k => REACAO_MODES[k].pronto !== false).map(k => `<option value="${k}" ${_reac.mode === k ? 'selected' : ''}>${REACAO_MODES[k].icon} ${REACAO_MODES[k].label}</option>`).join('') +
     `</select>`;
 
   // Área de jogo por modo
@@ -5621,7 +5715,7 @@ function renderHeatmap() {
       if (defOrig[k] === null) v = null;
       else { const t = defOrig[k] + golOrig[k]; v = t > 0 ? Math.round((defOrig[k] / t) * 100) : null; }
     }
-    return { rot, v, obs };
+    return { k, rot, v, obs };
   };
   const faixas = [
     faixa('lon', 'Longa distância', 'chute de longe'),
@@ -5634,9 +5728,13 @@ function renderHeatmap() {
   const bolaParada = sum('gpe') + sum('gfl');
   const semDetalhe = sum('gfa') - (golOrig.med + golOrig.lon);
   if (camada === 'gols' || camada === 'total') {
-    if (bolaParada > 0) faixas.push({ rot:'Bola parada', v:bolaParada, obs:'pênalti e falta' });
-    if (semDetalhe > 0) faixas.push({ rot:'Fora da área (sem detalhe)', v:semDetalhe,
-                                      obs:'gols registrados antes desta versão' });
+    // posicional:false mantém estes FORA do desenho da quadra: pênalti e
+    // falta saem de marca fixa, e o histórico antigo não tem posição
+    // nenhuma. Pintá-los no piso seria inventar lugar.
+    if (bolaParada > 0) faixas.push({ k:'bp', rot:'Bola parada', v:bolaParada,
+                                      obs:'pênalti e falta', posicional:false });
+    if (semDetalhe > 0) faixas.push({ k:'sd', rot:'Fora da área (sem detalhe)', v:semDetalhe,
+                                      obs:'gols registrados antes desta versão', posicional:false });
   }
   drawMapaQuadra('mapa-quadra', faixas, cor, pctModo);
   renderDistribChart(scouts);
@@ -5866,32 +5964,92 @@ function drawMapaGol(id, zonas, rgb, modoPercentual) {
 function drawMapaQuadra(id, faixas, rgb, modoPercentual) {
   const el = document.getElementById(id);
   if (!el) return;
-  const nums = faixas.map(f => f.v).filter(v => typeof v === 'number');
+  // Uma QUADRA desenhada, não uma lista: o lugar de onde a bola saiu tem
+  // posição no piso, e ler isso numa pilha de barras obriga a traduzir na
+  // cabeça o que o desenho já diz sozinho. Meia quadra, gol embaixo,
+  // zonas com a forma e a distância que elas têm de verdade.
+  const porFaixa = {};
+  faixas.forEach(f => { porFaixa[f.k] = f; });
+  const nums = faixas.filter(f => f.posicional !== false).map(f => f.v).filter(v => typeof v === 'number');
   const max = Math.max(1, ...nums);
   const total = nums.reduce((a, b) => a + b, 0);
-  const linha = (f) => {
-    const naoMedido = (f.v === null || f.v === undefined);
-    const alpha = naoMedido ? 0 : (0.10 + 0.78 * (f.v / max));
-    const bg = (!naoMedido && f.v > 0) ? `rgba(${rgb},${alpha.toFixed(2)})` : 'transparent';
-    const pct = (!naoMedido && total && !modoPercentual) ? Math.round((f.v / total) * 100) + '%' : '';
-    const val = naoMedido ? '<span style="font-size:12px;color:var(--muted);">não medido</span>'
-      : '<span style="font-size:20px;font-weight:800;">' + f.v + (modoPercentual ? '%' : '') + '</span>';
-    return '<div style="background:' + bg + ';border:' + (naoMedido ? '1px dashed' : '1px solid') +
-      ' var(--border);border-radius:8px;padding:10px 12px;display:flex;align-items:center;' +
-      'justify-content:space-between;gap:10px;min-height:52px;">' +
-      '<div><div style="font-size:12px;font-weight:700;">' + f.rot + '</div>' +
-      (f.obs ? '<div style="font-size:10px;color:var(--muted);">' + f.obs + '</div>' : '') + '</div>' +
-      '<div style="text-align:right;">' + val +
-      (pct ? '<div style="font-size:11px;color:var(--muted);">' + pct + '</div>' : '') + '</div></div>';
+
+  const pinta = (k) => {
+    const f = porFaixa[k];
+    if (!f || f.v === null || f.v === undefined) return 'url(#hachura-' + id + ')';
+    if (!f.v) return 'rgba(255,255,255,.03)';
+    return 'rgba(' + rgb + ',' + (0.12 + 0.74 * (f.v / max)).toFixed(2) + ')';
   };
+  // `compacto` serve a zona do 1x1: ela é pequena de propósito (é a boca do
+  // gol), então ali o número e o nome vão na mesma linha. Empilhar três
+  // linhas numa faixa de 30px faz o texto invadir a baliza.
+  const texto = (k, x, y, rot, compacto) => {
+    const f = porFaixa[k];
+    const semDado = !f || f.v === null || f.v === undefined;
+    const val = semDado ? 'não medido' : (f.v + (modoPercentual ? '%' : ''));
+    const pct = (!semDado && total && !modoPercentual && f.v > 0)
+      ? Math.round((f.v / total) * 100) + '%' : '';
+    const traco = 'style="paint-order:stroke;stroke:rgba(0,0,0,.6);stroke-width:3px;"';
+    if (compacto) {
+      return '<text x="' + x + '" y="' + y + '" text-anchor="middle" fill="#fff" font-weight="800" ' + traco + '>' +
+        '<tspan font-size="' + (semDado ? 7 : 13) + '">' + val + '</tspan>' +
+        '<tspan font-size="7.5" dx="4" fill-opacity=".85">' + rot + (pct ? ' · ' + pct : '') + '</tspan></text>';
+    }
+    return '<text x="' + x + '" y="' + y + '" text-anchor="middle" fill="#fff" ' +
+             'font-size="' + (semDado ? 8 : 16) + '" font-weight="800" ' + traco + '>' + val + '</text>' +
+           '<text x="' + x + '" y="' + (y + 11) + '" text-anchor="middle" fill="#fff" fill-opacity=".85" ' +
+             'font-size="7.5" font-weight="700" ' + traco + '>' + rot + '</text>' +
+           (pct ? '<text x="' + x + '" y="' + (y + 21) + '" text-anchor="middle" fill="#fff" fill-opacity=".6" ' +
+             'font-size="7" ' + traco + '>' + pct + '</text>' : '');
+  };
+
+  // Meia quadra em pe: gol embaixo, meio de campo em cima.
+  // A área do futsal é o "D" — dois quartos de círculo ligados —, não um
+  // retângulo; desenhar retângulo faria a zona "dentro da área" cobrir
+  // canto que, na quadra real, está fora dela.
+  const areaPath = 'M 20,250 A 62,62 0 0 1 82,188 L 118,188 A 62,62 0 0 1 180,250 Z';
+  const umPath   = 'M 66,250 A 34,34 0 0 1 134,250 Z';
+
   el.innerHTML =
-    '<div style="max-width:440px;margin:0 auto;display:flex;flex-direction:column;gap:6px;">' +
-      faixas.map(linha).join('') +
-      // A baliza fica no pé do mapa: assim "longa" em cima e "1x1" embaixo
-      // têm leitura espacial, e não é só uma lista.
-      '<div style="margin-top:4px;height:10px;border:2px solid var(--border-h);border-bottom:none;border-radius:6px 6px 0 0;background:linear-gradient(var(--border-h),transparent);"></div>' +
-      '<div style="text-align:center;font-size:11px;color:var(--muted);margin-top:-2px;">o gol fica aqui — quanto mais acima, mais longe saiu a bola</div>' +
-    '</div>';
+    '<svg viewBox="0 0 200 280" style="width:100%;max-width:420px;display:block;margin:0 auto;" role="img" ' +
+      'aria-label="Mapa da quadra: de onde saíram as finalizações">' +
+      '<defs><pattern id="hachura-' + id + '" width="7" height="7" patternTransform="rotate(45)" patternUnits="userSpaceOnUse">' +
+        '<line x1="0" y1="0" x2="0" y2="7" stroke="rgba(255,255,255,.14)" stroke-width="2"/></pattern></defs>' +
+      // piso
+      '<rect x="10" y="10" width="180" height="240" fill="rgba(255,255,255,.02)" stroke="rgba(255,255,255,.22)" stroke-width="1.5"/>' +
+      // zonas, das mais longe para as mais perto (cada uma cobre a anterior)
+      '<rect x="10" y="10" width="180" height="110" fill="' + pinta('lon') + '"/>' +
+      '<rect x="10" y="120" width="180" height="130" fill="' + pinta('med') + '"/>' +
+      '<path d="' + areaPath + '" fill="' + pinta('cur') + '"/>' +
+      '<path d="' + umPath + '" fill="' + pinta('um') + '"/>' +
+      // linhas da quadra por cima das zonas
+      '<line x1="10" y1="120" x2="190" y2="120" stroke="rgba(255,255,255,.28)" stroke-width="1.5" stroke-dasharray="5 4"/>' +
+      '<path d="' + areaPath + '" fill="none" stroke="rgba(255,255,255,.38)" stroke-width="1.5"/>' +
+      '<path d="' + umPath + '" fill="none" stroke="rgba(255,255,255,.28)" stroke-width="1.2"/>' +
+      '<circle cx="100" cy="188" r="2" fill="rgba(255,255,255,.45)"/>' +   // marca do penalti
+      // baliza
+      '<rect x="78" y="250" width="44" height="9" fill="rgba(255,255,255,.14)" stroke="rgba(255,255,255,.6)" stroke-width="2"/>' +
+      '<text x="100" y="272" text-anchor="middle" fill="rgba(148,163,184,.95)" font-size="8">o gol fica aqui</text>' +
+      // números: cada um dentro da própria zona, sem invadir a vizinha
+      texto('lon', 100, 58, 'LONGA DISTÂNCIA') +
+      texto('med', 100, 148, 'MÉDIA DISTÂNCIA') +
+      texto('cur', 100, 205, 'CURTA · DENTRO DA ÁREA') +
+      texto('um', 100, 243, '1x1', true) +
+    '</svg>';
+
+  // Bola parada e histórico sem detalhe não têm lugar no piso: entram como
+  // legenda, não como zona. Fingir posição para eles seria repetir o erro
+  // que este mapa veio consertar.
+  const extras = faixas.filter(f => f.posicional === false && typeof f.v === 'number' && f.v > 0);
+  if (extras.length) {
+    el.innerHTML += '<div style="max-width:420px;margin:10px auto 0;display:flex;flex-direction:column;gap:6px;">' +
+      extras.map(f => '<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;' +
+        'border:1px dashed var(--border);border-radius:8px;padding:8px 12px;">' +
+        '<div><div style="font-size:12px;font-weight:700;">' + f.rot + '</div>' +
+        (f.obs ? '<div style="font-size:10px;color:var(--muted);">' + f.obs + '</div>' : '') + '</div>' +
+        '<b style="font-size:16px;">' + f.v + '</b></div>').join('') +
+      '<div style="font-size:10px;color:var(--muted);text-align:center;">sem posição no piso — por isso fora do desenho</div></div>';
+  }
 }
 
 // ═══════════════════════════════════════════════════════════
@@ -14066,7 +14224,7 @@ if ('serviceWorker' in navigator) {
 }
 
 // Versão do app (bate com o cache do Service Worker). Atualize junto com sw.js.
-const APP_VERSION = 'v187';
+const APP_VERSION = 'v188';
 try {
   const _vEl = document.getElementById('app-version');
   if (_vEl) _vEl.textContent = APP_VERSION;

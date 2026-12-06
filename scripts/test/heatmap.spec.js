@@ -114,8 +114,8 @@ module.exports = async function () {
       return document.getElementById('mapa-quadra').innerText;
     });
     ok('o mapa da quadra lista as quatro faixas de distância',
-       /Longa dist/i.test(quadraGols) && /Média dist/i.test(quadraGols) &&
-       /Curta dist/i.test(quadraGols) && /1x1/.test(quadraGols),
+       /LONGA DIST/i.test(quadraGols) && /MÉDIA DIST/i.test(quadraGols) &&
+       /CURTA/i.test(quadraGols) && /1x1/.test(quadraGols),
        quadraGols.slice(0, 100).replace(/\n/g, ' '));
 
     const quadraDef = await page.evaluate(() => {
