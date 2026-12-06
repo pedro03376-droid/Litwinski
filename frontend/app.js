@@ -7077,12 +7077,22 @@ function mcUpdateEventMap() {
   const el=document.getElementById('mc-event-map');
   if (!el) return;
   let grid, rgb;
+  // Os dois mapas abaixo usam as MESMAS cinco zonas da baliza, e só elas.
+  // Antes, "def" repetia mcData.dc em duas células — 4 defesas centrais
+  // apareciam como 4 em dois lugares, com cara de 8 — e punha o esquadro
+  // no meio, que é tipo de chute, não zona. E "gol" não media nada:
+  // espalhava os gols de fora da área em 30/40/30 e os de dentro em 25%
+  // por célula. Nenhuma daquelas posições foi observada em jogo.
   if (mcMapMode==='def') {
-    grid=[[mcData.dae||0, 0, mcData.dad||0],[mcData.dc||0,mcData.esq||0,mcData.dc||0],[mcData.dbe||0,0,mcData.dbd||0]];
+    grid=[[mcData.dae||0, 0, mcData.dad||0],
+          [0, mcData.dc||0, 0],
+          [mcData.dbe||0, 0, mcData.dbd||0]];
     rgb='59,130,246';
   } else if (mcMapMode==='gol') {
-    const da=mcData.gda||0, fa=mcData.gfa||0;
-    grid=[[Math.round(fa*.3),Math.round(fa*.4),Math.round(fa*.3)],[Math.round(da*.25),mcData.gpe||0,Math.round(da*.25)],[Math.round(da*.25),mcData.gfl||0,Math.round(da*.25)]];
+    // Agora há zona de verdade: vem do 2º toque ao marcar o gol.
+    grid=[[mcData.gzae||0, 0, mcData.gzad||0],
+          [0, mcData.gzc||0, 0],
+          [mcData.gzbe||0, 0, mcData.gzbd||0]];
     rgb='239,68,68';
   } else {
     grid=[[mcData.dpc||0,mcData.dmc||0,0],[mcData.dpe||0,mcData.dme||0,0],[0,0,0]];
@@ -14056,7 +14066,7 @@ if ('serviceWorker' in navigator) {
 }
 
 // Versão do app (bate com o cache do Service Worker). Atualize junto com sw.js.
-const APP_VERSION = 'v186';
+const APP_VERSION = 'v187';
 try {
   const _vEl = document.getElementById('app-version');
   if (_vEl) _vEl.textContent = APP_VERSION;

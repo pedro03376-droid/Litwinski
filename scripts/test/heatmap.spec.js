@@ -155,6 +155,34 @@ module.exports = async function () {
     ok('…e volta depois de responder', fab.depois, JSON.stringify(fab));
     ok('…e volta tambem se o tecnico sair sem responder', fab.aoSair, JSON.stringify(fab));
 
+    // ── Mapa ao vivo do Match Center: so o que foi medido ────────────
+    // Ele tinha a mesma doenca do heatmap antigo: espalhava os gols de fora
+    // da area em 30/40/30 e os de dentro em 25% por celula. E repetia as
+    // defesas centrais em duas celulas, dobrando-as aos olhos.
+    const vivo = await page.evaluate(() => {
+      MC_FIELDS.forEach(f => mcData[f] = 0);
+      mcData.gfa = 10; mcData.gda = 8;          // gols SEM zona informada
+      mcSetMapMode('gol');
+      const semZona = [...document.querySelectorAll('#mc-event-map .mc-field-cell')]
+        .map(c => +(c.innerText.trim() || 0));
+      mcData.gzae = 3; mcData.gzc = 2;          // agora com zona de verdade
+      mcSetMapMode('gol');
+      const comZona = [...document.querySelectorAll('#mc-event-map .mc-field-cell')]
+        .map(c => +(c.innerText.trim() || 0));
+      MC_FIELDS.forEach(f => mcData[f] = 0);
+      mcData.dc = 4;
+      mcSetMapMode('def');
+      const def = [...document.querySelectorAll('#mc-event-map .mc-field-cell')]
+        .map(c => +(c.innerText.trim() || 0));
+      return { semZona, comZona, def };
+    });
+    ok('18 gols sem zona informada nao viram posicao nenhuma no mapa ao vivo',
+       vivo.semZona.reduce((a, b) => a + b, 0) === 0, JSON.stringify(vivo.semZona));
+    ok('com zona informada, o mapa ao vivo mostra exatamente o que foi marcado',
+       vivo.comZona.reduce((a, b) => a + b, 0) === 5, JSON.stringify(vivo.comZona));
+    ok('4 defesas centrais aparecem uma vez so, nao duas',
+       vivo.def.reduce((a, b) => a + b, 0) === 4, JSON.stringify(vivo.def));
+
     ok('nenhum erro de JavaScript no heatmap', erros.length === 0, erros.slice(0, 3).join(' | '));
   } finally {
     await browser.close();
