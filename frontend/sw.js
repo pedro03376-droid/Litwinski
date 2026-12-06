@@ -1,4 +1,4 @@
-const CACHE = 'gkhub-v185';
+const CACHE = 'gkhub-v186';
 
 const PRECACHE = [
   './',

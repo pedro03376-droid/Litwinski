@@ -390,6 +390,13 @@ const _CSV_SCOUT = [
   ['dmc','Distribuição mão certa'], ['dme','Distribuição mão errada'],
   ['int','Interceptações'], ['pose','Posicionamento esquerda'],
   ['posd','Posicionamento direita'], ['sai','Saídas do gol'],
+  // Detalhamento do gol. Não somam no total de gols (os contadores acima já
+  // o fazem); dizem DE ONDE saiu e ONDE entrou.
+  ['go1x1','Gol · origem 1x1'], ['gocur','Gol · origem curta (área)'],
+  ['gomed','Gol · origem média'], ['golon','Gol · origem longa'],
+  ['gzae','Gol · zona alta esquerda'], ['gzc','Gol · zona central'],
+  ['gzad','Gol · zona alta direita'],
+  ['gzbe','Gol · zona baixa esquerda'], ['gzbd','Gol · zona baixa direita'],
 ];
 const _n = (v) => { const x = parseFloat(v); return isFinite(x) ? x : 0; };
 // Os valores internos (casa, futsal, feminino) vão para a planilha como o
@@ -1368,6 +1375,10 @@ function navigate(page) {
   document.querySelector(`[data-page="${page}"]`)?.classList.add('active');
   document.getElementById('topbar-title').textContent = pageTitles[page] || page;
   document.getElementById('sidebar').classList.remove('open');
+  // Sair do Match Center com a pergunta "onde entrou?" aberta deixaria o
+  // botão flutuante escondido no app inteiro. Fecha a pergunta e devolve.
+  const _zc = document.getElementById('mc-zona-gol-card');
+  if (_zc && _zc.style.display !== 'none') { _zc.style.display = 'none'; _mcFabVisivel(true); }
   if (page === 'dashboard') refreshDashboard();
   if (page === 'executivo') renderExecutivo();
   if (page === 'goleiras') renderGoleiras();
@@ -5576,24 +5587,58 @@ function renderHeatmap() {
   // "—": parece defeito. Diz o que falta e leva até lá.
   _vazioHeatmap(scouts.length === 0);
 
-  const defGrid = [
-    [sum('dae'), sum('dad'), 0],
-    [sum('dbe')+sum('dc'), sum('int'), sum('esq')],
-    [sum('dbd'), sum('posd')+sum('pose'), 0],
-  ];
-  const golGrid = [
-    [Math.round(sum('gda')*0.4), Math.round(sum('gfa')*0.5), 0],
-    [Math.round(sum('gda')*0.2), sum('gpe'), sum('gfl')],
-    [Math.round(sum('gda')*0.4), Math.round(sum('gfa')*0.5), 0],
-  ];
-  // Chutes recebidos = defesas + gols por zona
-  const chutesGrid = defGrid.map((row,r) => row.map((v,c) => v + golGrid[r][c]));
-
   const beach = _hmModalidade() === 'beach';
-  const bands = beach ? ['Aéreo / voleio', 'Meia altura', 'Rasteiro'] : ['Alto', 'Médio', 'Rasteiro'];
-  drawCourt('court-chutes', chutesGrid, '139,92,246', bands);
-  drawGoal('court-defesas', {dae:sum('dae'), dad:sum('dad'), dbe:sum('dbe'), dbd:sum('dbd'), dc:sum('dc')}, '59,130,246');
-  drawCourt('court-gols', golGrid, '239,68,68', bands);
+  const camada = HM_CAMADAS[_hmCamada] ? _hmCamada : 'gols';
+  const cor = HM_CAMADAS[camada].rgb;
+  const pctModo = camada === 'aproveitamento';
+  const porChave = (o, f) => { const r = {}; Object.keys(o).forEach(k => r[k] = f(o[k], k)); return r; };
+
+  // ── Mapa do gol: as 5 zonas que o app realmente mede ────────────────
+  const defZ = { ae:sum('dae'), c:sum('dc'), ad:sum('dad'), be:sum('dbe'), bd:sum('dbd') };
+  const golZ = { ae:sum('gzae'), c:sum('gzc'), ad:sum('gzad'), be:sum('gzbe'), bd:sum('gzbd') };
+  let zonas;
+  if (camada === 'defesas')      zonas = defZ;
+  else if (camada === 'gols')    zonas = golZ;
+  else if (camada === 'total')   zonas = porChave(defZ, (v,k) => v + golZ[k]);
+  else /* aproveitamento */      zonas = porChave(defZ, (v,k) => {
+    const t = v + golZ[k];
+    return t > 0 ? Math.round((v / t) * 100) : null;   // sem finalização, nada a aproveitar
+  });
+  drawMapaGol('mapa-gol', zonas, cor, pctModo);
+
+  // ── Mapa da quadra: de onde saiu ────────────────────────────────────
+  // A defesa segue com um toque só — decisão de quem está na beira da
+  // quadra — então das defesas apenas o 1x1 tem origem registrada. As
+  // outras faixas dizem "não medido" em vez de fingir zero.
+  const golOrig = { um:sum('go1x1'), cur:sum('gocur'), med:sum('gomed'), lon:sum('golon') };
+  const defOrig = { um:sum('d1x1'),  cur:null,         med:null,         lon:null };
+  const faixa = (k, rot, obs) => {
+    let v;
+    if (camada === 'defesas')    v = defOrig[k];
+    else if (camada === 'gols')  v = golOrig[k];
+    else if (camada === 'total') v = (defOrig[k] === null) ? null : defOrig[k] + golOrig[k];
+    else {
+      if (defOrig[k] === null) v = null;
+      else { const t = defOrig[k] + golOrig[k]; v = t > 0 ? Math.round((defOrig[k] / t) * 100) : null; }
+    }
+    return { rot, v, obs };
+  };
+  const faixas = [
+    faixa('lon', 'Longa distância', 'chute de longe'),
+    faixa('med', 'Média distância', 'fora da área'),
+    faixa('cur', 'Curta distância', 'dentro da área'),
+    faixa('um',  '1x1',             'mano a mano'),
+  ];
+  // Bola parada e o histórico antigo entram à parte: não são distância, e
+  // misturá-los com as faixas distorceria a leitura.
+  const bolaParada = sum('gpe') + sum('gfl');
+  const semDetalhe = sum('gfa') - (golOrig.med + golOrig.lon);
+  if (camada === 'gols' || camada === 'total') {
+    if (bolaParada > 0) faixas.push({ rot:'Bola parada', v:bolaParada, obs:'pênalti e falta' });
+    if (semDetalhe > 0) faixas.push({ rot:'Fora da área (sem detalhe)', v:semDetalhe,
+                                      obs:'gols registrados antes desta versão' });
+  }
+  drawMapaQuadra('mapa-quadra', faixas, cor, pctModo);
   renderDistribChart(scouts);
 
   // Resumo — especializado por modalidade
@@ -5734,6 +5779,118 @@ function drawGoal(id, zones, rgb) {
           cell('dbd') +
         '</div>' +
       '</div>' +
+    '</div>';
+}
+
+/* ═══════════════════════════════════════════════════════════════════════
+   OS DOIS MAPAS
+
+   Antes havia três "quadras" na tela, e duas delas mostravam dado de GOL
+   desenhado como quadra — alto/médio/rasteiro são alturas da baliza, não
+   lugares do piso. Pior: o mapa de gols multiplicava gols-dentro-da-área
+   por 0,4 e 0,5 e espalhava pelas células. Aquelas posições nunca foram
+   medidas; era palpite com cara de dado.
+
+   Agora são dois mapas que respondem a perguntas diferentes:
+     ONDE ENTROU  → desenhado na baliza, com as 5 zonas que o app mede
+     DE ONDE SAIU → desenhado na quadra, por faixa de distância
+
+   Onde não há medição, escreve-se "não medido". Célula vazia e célula sem
+   dado não são a mesma coisa, e confundir as duas é o que fazia o mapa
+   antigo parecer informativo.
+   ═══════════════════════════════════════════════════════════════════════ */
+
+const HM_CAMADAS = {
+  gols:          { rot: 'Gols sofridos', rgb: '239,68,68'  },
+  defesas:       { rot: 'Defesas',       rgb: '59,130,246' },
+  total:         { rot: 'Finalizações',  rgb: '139,92,246' },
+  aproveitamento:{ rot: 'Aproveitamento',rgb: '16,185,129' },
+};
+let _hmCamada = 'gols';
+function hmSetCamada(c) {
+  if (!HM_CAMADAS[c]) return;
+  _hmCamada = c;
+  document.querySelectorAll('#page-heatmap .hm-camada-btn').forEach(b =>
+    b.classList.toggle('active', b.dataset.camada === c));
+  renderHeatmap();
+}
+
+// Célula comum aos dois mapas. `v` null = não medido (≠ zero medido).
+function _hmCelula(v, rotulo, max, rgb, pct, sufixo) {
+  const naoMedido = (v === null || v === undefined);
+  const alpha = naoMedido ? 0 : (0.10 + 0.78 * (max > 0 ? v / max : 0));
+  const bg = (!naoMedido && v > 0) ? `rgba(${rgb},${alpha.toFixed(2)})` : 'transparent';
+  const borda = naoMedido ? '1px dashed var(--border)' : '1px solid var(--border)';
+  const valor = naoMedido
+    ? '<div style="font-size:12px;color:var(--muted);">não medido</div>'
+    : '<div style="font-size:20px;font-weight:800;">' + v + (sufixo || '') + '</div>';
+  const linha2 = (!naoMedido && pct !== null && pct !== undefined && v > 0)
+    ? '<div style="font-size:11px;color:var(--muted);">' + pct + '%</div>' : '';
+  return '<div style="background:' + bg + ';border:' + borda + ';border-radius:8px;padding:12px 6px;' +
+    'text-align:center;min-height:64px;display:flex;flex-direction:column;justify-content:center;">' +
+    valor + '<div style="font-size:11px;color:var(--text);opacity:.85;">' + rotulo + '</div>' + linha2 + '</div>';
+}
+
+// ── Mapa 1: a baliza. ONDE a bola entrou / foi defendida. ──────────────
+// zonas = { ae, c, ad, be, bd } com números, ou null para não medido.
+function drawMapaGol(id, zonas, rgb, modoPercentual) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  const beach = _hmModalidade() === 'beach';
+  const rot = beach
+    ? { ae:'Aérea esq.', ad:'Aérea dir.', c:'Central', be:'Rasteira esq.', bd:'Rasteira dir.' }
+    : { ae:'Alta esq.',  ad:'Alta dir.',  c:'Central', be:'Baixa esq.',    bd:'Baixa dir.' };
+  const nums = Object.values(zonas).filter(v => typeof v === 'number');
+  const total = nums.reduce((a, b) => a + b, 0);
+  const max = Math.max(1, ...nums);
+  const cel = (k) => _hmCelula(zonas[k], rot[k], max, rgb,
+    modoPercentual ? null : (total ? Math.round((zonas[k] / total) * 100) : 0),
+    modoPercentual ? '%' : '');
+  el.innerHTML =
+    '<div style="max-width:440px;margin:0 auto;">' +
+      '<div style="height:9px;background:linear-gradient(var(--border-h),var(--border));border:2px solid var(--border-h);border-bottom:none;border-radius:6px 6px 0 0;"></div>' +
+      '<div style="border:2px solid var(--border-h);border-top:none;padding:8px;background:repeating-linear-gradient(90deg,transparent,transparent 22px,rgba(255,255,255,.03) 22px,rgba(255,255,255,.03) 23px),repeating-linear-gradient(0deg,transparent,transparent 22px,rgba(255,255,255,.03) 22px,rgba(255,255,255,.03) 23px);">' +
+        '<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px;">' +
+          cel('ae') + cel('c') + cel('ad') +
+          cel('be') +
+          '<div style="border-radius:8px;border:1px dashed var(--border);display:flex;align-items:center;justify-content:center;font-size:11px;color:var(--muted);">meio</div>' +
+          cel('bd') +
+        '</div>' +
+      '</div>' +
+      '<div style="text-align:center;font-size:11px;color:var(--muted);margin-top:6px;">visto de frente, como quem chuta</div>' +
+    '</div>';
+}
+
+// ── Mapa 2: a quadra. DE ONDE saiu a finalização. ──────────────────────
+// faixas = [{ rot, v, obs }] da mais longe para a mais perto do gol.
+function drawMapaQuadra(id, faixas, rgb, modoPercentual) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  const nums = faixas.map(f => f.v).filter(v => typeof v === 'number');
+  const max = Math.max(1, ...nums);
+  const total = nums.reduce((a, b) => a + b, 0);
+  const linha = (f) => {
+    const naoMedido = (f.v === null || f.v === undefined);
+    const alpha = naoMedido ? 0 : (0.10 + 0.78 * (f.v / max));
+    const bg = (!naoMedido && f.v > 0) ? `rgba(${rgb},${alpha.toFixed(2)})` : 'transparent';
+    const pct = (!naoMedido && total && !modoPercentual) ? Math.round((f.v / total) * 100) + '%' : '';
+    const val = naoMedido ? '<span style="font-size:12px;color:var(--muted);">não medido</span>'
+      : '<span style="font-size:20px;font-weight:800;">' + f.v + (modoPercentual ? '%' : '') + '</span>';
+    return '<div style="background:' + bg + ';border:' + (naoMedido ? '1px dashed' : '1px solid') +
+      ' var(--border);border-radius:8px;padding:10px 12px;display:flex;align-items:center;' +
+      'justify-content:space-between;gap:10px;min-height:52px;">' +
+      '<div><div style="font-size:12px;font-weight:700;">' + f.rot + '</div>' +
+      (f.obs ? '<div style="font-size:10px;color:var(--muted);">' + f.obs + '</div>' : '') + '</div>' +
+      '<div style="text-align:right;">' + val +
+      (pct ? '<div style="font-size:11px;color:var(--muted);">' + pct + '</div>' : '') + '</div></div>';
+  };
+  el.innerHTML =
+    '<div style="max-width:440px;margin:0 auto;display:flex;flex-direction:column;gap:6px;">' +
+      faixas.map(linha).join('') +
+      // A baliza fica no pé do mapa: assim "longa" em cima e "1x1" embaixo
+      // têm leitura espacial, e não é só uma lista.
+      '<div style="margin-top:4px;height:10px;border:2px solid var(--border-h);border-bottom:none;border-radius:6px 6px 0 0;background:linear-gradient(var(--border-h),transparent);"></div>' +
+      '<div style="text-align:center;font-size:11px;color:var(--muted);margin-top:-2px;">o gol fica aqui — quanto mais acima, mais longe saiu a bola</div>' +
     '</div>';
 }
 
@@ -6317,7 +6474,18 @@ function pdfCompeticao() {
 // ═══════════════════════════════════════════════════════════
 // MATCH CENTER — Central de Análise Profissional
 // ═══════════════════════════════════════════════════════════
-const MC_FIELDS = ['dad','dae','dbd','dbe','dc','d1x1','esq','gda','gfa','gpe','gfl','dpc','dpe','dmc','dme','int','pose','posd','sai','golgk','ca','cv'];
+// Os nove últimos campos são DETALHAMENTO do gol, não contadores de gol.
+// Distinção que não dá para errar: o total de gols segue saindo de
+// gda+gfa+gpe+gfl, somado em 35 lugares do app (nota, clean sheets, painel,
+// PDF). Se a origem e a zona virassem contadores próprios, cada um desses
+// lugares passaria a contar a menos — em silêncio. Então um toque na origem
+// incrementa o contador antigo E o detalhe novo; os totais não mudam.
+//   go* = de ONDE saiu   (1x1, curta/dentro da área, média, longa)
+//   gz* = ONDE entrou no gol (alta esq/dir, central, baixa esq/dir)
+const MC_GOL_ORIGEM = ['go1x1','gocur','gomed','golon'];
+const MC_GOL_ZONA   = ['gzae','gzad','gzc','gzbe','gzbd'];
+const MC_FIELDS = ['dad','dae','dbd','dbe','dc','d1x1','esq','gda','gfa','gpe','gfl','dpc','dpe','dmc','dme','int','pose','posd','sai','golgk','ca','cv',
+  ...MC_GOL_ORIGEM, ...MC_GOL_ZONA];
 
 // Botões de defesa/distribuição/outros por MODALIDADE. Mesmos CAMPOS de dados
 // (para não quebrar notas/heatmap) — muda só rótulo/ordem/ênfase. Beach: jogo
@@ -6557,13 +6725,19 @@ function mcToggleTimer() {
   }
 }
 
-function mcEvento(key, label, tipo) {
+function mcEvento(key, label, tipo, extra) {
   // Inicia o cronômetro automaticamente no 1º evento (captura a minutagem
   // mesmo se o técnico esquecer de apertar "play").
   if (!mcTimerEverRan) mcToggleTimer();
   mcData[key] = (mcData[key]||0)+1;
+  // `extra` leva o detalhamento do gol (origem, e depois a zona). Fica no
+  // MESMO evento do log para que desfazer tire tudo junto: um gol com a
+  // origem anotada, ou uma origem sem o gol, seriam dois jeitos de mentir
+  // no relatório.
+  const extras = [];
+  if (extra) { mcData[extra] = (mcData[extra]||0)+1; extras.push(extra); }
   const timeStr = mcFormatTime(mcSeconds);
-  mcLog.unshift({ key, label, tipo, time:timeStr, periodo:mcPeriodo, sec:mcSeconds });
+  mcLog.unshift({ key, label, tipo, extras, time:timeStr, periodo:mcPeriodo, sec:mcSeconds });
   mcUpdateCounters();
   mcUpdateLog();
   mcUpdateNota(key);
@@ -6575,6 +6749,78 @@ function mcEvento(key, label, tipo) {
   // Button flash
   const undoBtn=document.getElementById('mc-btn-undo');
   if (undoBtn) { undoBtn.disabled=false; undoBtn.style.opacity='1'; }
+}
+
+/* ── Gol sofrido em dois toques: origem → zona ──────────────────────────
+   O primeiro toque já registra o gol por inteiro (contador antigo + origem).
+   Se o técnico não vir onde a bola entrou, ou se o jogo recomeçar antes
+   dele responder, o gol NÃO se perde: fica sem zona, e os mapas mostram
+   isso como "sem detalhe" em vez de inventar uma posição.            */
+const MC_GOL_ORIGENS = [
+  { k: 'go1x1', legado: 'gda', rot: '1x1',            desc: 'Saiu no mano a mano' },
+  { k: 'gocur', legado: 'gda', rot: 'Curta<br>(área)', desc: 'Finalização dentro da área' },
+  { k: 'gomed', legado: 'gfa', rot: 'Média',          desc: 'Fora da área, meia distância' },
+  { k: 'golon', legado: 'gfa', rot: 'Longa',          desc: 'De longe' },
+];
+const MC_GOL_ZONAS = [
+  { k: 'gzae', rot: 'Alta<br>esquerda' }, { k: 'gzc',  rot: 'Central' }, { k: 'gzad', rot: 'Alta<br>direita' },
+  { k: 'gzbe', rot: 'Baixa<br>esquerda' }, { k: null, rot: 'Não vi' },   { k: 'gzbd', rot: 'Baixa<br>direita' },
+];
+
+// 1º toque: registra o gol e pergunta a zona.
+function mcGolOrigem(origemKey) {
+  const o = MC_GOL_ORIGENS.find(x => x.k === origemKey);
+  if (!o) return;
+  const rotulo = o.rot.replace(/<br>/g, ' ');
+  mcEvento(o.legado, 'Gol · ' + rotulo, 'gol', o.k);
+  mcPerguntarZonaGol(rotulo);
+}
+
+function mcPerguntarZonaGol(origemRotulo) {
+  const painel = document.getElementById('mc-zona-gol');
+  if (!painel) return;
+  const lbl = document.getElementById('mc-zona-gol-origem');
+  if (lbl) lbl.textContent = origemRotulo;
+  painel.innerHTML = '';
+  const grade = document.createElement('div');
+  grade.style.cssText = 'display:grid;grid-template-columns:repeat(3,1fr);gap:8px;';
+  MC_GOL_ZONAS.forEach(z => {
+    const b = document.createElement('button');
+    b.className = 'mc-btn ' + (z.k ? 'mc-btn-gol' : 'mc-btn-out');
+    b.innerHTML = z.rot;
+    b.onclick = () => mcZonaGol(z.k);
+    grade.appendChild(b);
+  });
+  painel.appendChild(grade);
+  const caixa = document.getElementById('mc-zona-gol-card');
+  if (caixa) caixa.style.display = 'block';
+  // O botão flutuante cobre o canto do "Baixa direita". O centro do botão
+  // ainda responde, mas o polegar não mira no centro com o jogo correndo —
+  // some com ele enquanto a pergunta está na tela.
+  _mcFabVisivel(false);
+}
+
+function _mcFabVisivel(v) {
+  const fab = document.getElementById('fab-btn');
+  if (fab) fab.style.display = v ? '' : 'none';
+}
+
+// 2º toque: anexa a zona AO MESMO lance, para desfazer levar tudo junto.
+function mcZonaGol(zonaKey) {
+  const caixa = document.getElementById('mc-zona-gol-card');
+  if (caixa) caixa.style.display = 'none';
+  _mcFabVisivel(true);
+  if (!zonaKey) return;                 // "Não vi": o gol fica sem zona.
+  mcData[zonaKey] = (mcData[zonaKey] || 0) + 1;
+  const ultimo = mcLog[0];
+  if (ultimo && ultimo.tipo === 'gol') {
+    (ultimo.extras = ultimo.extras || []).push(zonaKey);
+    const z = MC_GOL_ZONAS.find(x => x.k === zonaKey);
+    if (z) ultimo.label += ' → ' + z.rot.replace(/<br>/g, ' ');
+    mcUpdateLog();
+  }
+  mcUpdateCounters();
+  mcUpdateEventMap();
 }
 
 // Gol marcado PELA goleira: conta como gol do time (placar) + estatística + nota.
@@ -6607,6 +6853,8 @@ function mcDesfazer() {
     if (elNos) elNos.textContent = mcPlacar.nos;
   }
   if (mcData[last.key] > 0) mcData[last.key]--;
+  // O detalhamento sai junto com o lance que o gerou.
+  (last.extras || []).forEach(k => { if (mcData[k] > 0) mcData[k]--; });
   mcUpdateCounters();
   mcUpdateLog();
   // Recalc nota from scratch
@@ -13808,7 +14056,7 @@ if ('serviceWorker' in navigator) {
 }
 
 // Versão do app (bate com o cache do Service Worker). Atualize junto com sw.js.
-const APP_VERSION = 'v185';
+const APP_VERSION = 'v186';
 try {
   const _vEl = document.getElementById('app-version');
   if (_vEl) _vEl.textContent = APP_VERSION;

@@ -929,12 +929,27 @@
           <!-- Gols -->
           <div class="card" style="margin-bottom:10px;">
             <div style="font-size:11px;font-weight:700;color:#FCA5A5;letter-spacing:1px;text-transform:uppercase;margin-bottom:10px;">🔴 Gols Sofridos</div>
+            <div style="font-size:11px;color:var(--muted);margin:-4px 0 8px;">De onde saiu:</div>
             <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:8px;">
-              <button class="mc-btn mc-btn-gol" onclick="mcEvento('gda','Gol Área','gol')">Dentro<br>da Área</button>
-              <button class="mc-btn mc-btn-gol" onclick="mcEvento('gfa','Gol Fora','gol')">Fora<br>da Área</button>
-              <button class="mc-btn mc-btn-gol" onclick="mcEvento('gpe','Pênalti','gol')">Pênalti</button>
-              <button class="mc-btn mc-btn-gol" onclick="mcEvento('gfl','Falta','gol')">Falta</button>
+              <button class="mc-btn mc-btn-gol" onclick="mcGolOrigem('go1x1')">1x1</button>
+              <button class="mc-btn mc-btn-gol" onclick="mcGolOrigem('gocur')">Curta<br>(área)</button>
+              <button class="mc-btn mc-btn-gol" onclick="mcGolOrigem('gomed')">Média</button>
+              <button class="mc-btn mc-btn-gol" onclick="mcGolOrigem('golon')">Longa</button>
             </div>
+            <div style="font-size:11px;color:var(--muted);margin:10px 0 8px;">Bola parada:</div>
+            <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:8px;">
+              <button class="mc-btn mc-btn-gol" onclick="mcEvento('gpe','Gol · Pênalti','gol')">Pênalti</button>
+              <button class="mc-btn mc-btn-gol" onclick="mcEvento('gfl','Gol · Falta','gol')">Falta</button>
+            </div>
+          </div>
+          <!-- 2º toque do gol: em que parte do gol a bola entrou.
+               Só aparece depois da origem, e "Não vi" deixa o gol
+               registrado sem zona em vez de forçar um palpite. -->
+          <div class="card" id="mc-zona-gol-card" style="margin-bottom:10px;display:none;border:1px solid rgba(239,68,68,.45);">
+            <div style="font-size:11px;font-weight:700;color:#FCA5A5;letter-spacing:1px;text-transform:uppercase;margin-bottom:4px;">
+              Onde entrou? <span style="color:var(--muted);font-weight:600;text-transform:none;letter-spacing:0;">(gol de <span id="mc-zona-gol-origem">—</span>)</span>
+            </div>
+            <div id="mc-zona-gol"></div>
           </div>
           <!-- Distribuição -->
           <div class="card" style="margin-bottom:10px;">
@@ -1207,38 +1222,37 @@
       </div>
       <!-- Abas -->
       <div class="tabs" style="margin-bottom:16px;">
-        <button class="tab-btn active" onclick="switchHmTab(this,'hm-chutes')">Chutes Recebidos</button>
-        <button class="tab-btn" onclick="switchHmTab(this,'hm-defesas')">Defesas</button>
-        <button class="tab-btn" onclick="switchHmTab(this,'hm-gols')">Gols Sofridos</button>
+        <button class="tab-btn active" onclick="switchHmTab(this,'hm-chutes')">Onde entrou (gol)</button>
+        <button class="tab-btn" onclick="switchHmTab(this,'hm-defesas')">De onde saiu (quadra)</button>
         <button class="tab-btn" onclick="switchHmTab(this,'hm-distrib')">Distribuições</button>
       </div>
-      <!-- Chutes Recebidos -->
+      <!-- Mesma camada vale para os dois mapas: a comparação só funciona
+           se os dois estiverem respondendo à mesma pergunta. -->
+      <div style="display:flex;gap:6px;flex-wrap:wrap;margin:10px 0;">
+        <button class="btn btn-secondary btn-sm hm-camada-btn active" data-camada="gols" onclick="hmSetCamada('gols')">Gols sofridos</button>
+        <button class="btn btn-secondary btn-sm hm-camada-btn" data-camada="defesas" onclick="hmSetCamada('defesas')">Defesas</button>
+        <button class="btn btn-secondary btn-sm hm-camada-btn" data-camada="total" onclick="hmSetCamada('total')">Finalizações</button>
+        <button class="btn btn-secondary btn-sm hm-camada-btn" data-camada="aproveitamento" onclick="hmSetCamada('aproveitamento')">Aproveitamento</button>
+      </div>
+      <!-- Mapa 1 — a baliza: ONDE a bola entrou ou foi defendida -->
       <div id="hm-chutes" class="hm-tab active">
         <div class="card">
-          <div class="card-header"><span class="card-title">Chutes Recebidos por Zona</span><span style="font-size:12px;color:var(--muted);">Defesas + Gols = total de finalizações</span></div>
-          <div class="heatmap-court" id="court-chutes"></div>
-          <div style="text-align:center;margin-top:10px;font-size:11px;color:var(--muted);">← gol defendido | intensidade = volume de chutes</div>
+          <div class="card-header"><span class="card-title">Onde entrou no gol</span><span style="font-size:12px;color:var(--muted);">zonas da baliza</span></div>
+          <div id="mapa-gol"></div>
+          <div style="text-align:center;margin-top:10px;font-size:11px;color:var(--muted);">Alto, central e rasteiro — altura é coisa de baliza, por isso o desenho é uma trave e não uma quadra.</div>
         </div>
       </div>
-      <!-- Defesas -->
+      <!-- Mapa 2 — a quadra: DE ONDE saiu a finalização -->
       <div id="hm-defesas" class="hm-tab">
         <div class="card">
-          <div class="card-header"><span class="card-title">Defesas por Zona da Baliza</span></div>
-          <div class="heatmap-court" id="court-defesas"></div>
-          <div style="text-align:center;margin-top:10px;font-size:11px;color:var(--muted);">Vista da trave — azul mais forte = mais defesas naquela zona do gol</div>
+          <div class="card-header"><span class="card-title">De onde saiu a finalização</span><span style="font-size:12px;color:var(--muted);">faixas de distância</span></div>
+          <div id="mapa-quadra"></div>
+          <div style="text-align:center;margin-top:10px;font-size:11px;color:var(--muted);">A defesa é marcada com um toque só, então das defesas apenas o 1x1 tem origem registrada — o resto aparece como “não medido”, não como zero.</div>
         </div>
       </div>
-      <!-- Gols Sofridos -->
-      <div id="hm-gols" class="hm-tab">
-        <div class="card">
-          <div class="card-header"><span class="card-title">Gols Sofridos por Zona</span></div>
-          <div class="heatmap-court" id="court-gols"></div>
-          <div style="display:flex;justify-content:center;gap:16px;margin-top:10px;font-size:11px;color:var(--muted);">
-            <span style="display:flex;align-items:center;gap:4px;"><span style="width:10px;height:10px;border-radius:50%;background:rgba(239,68,68,.5);"></span> menos</span>
-            <span style="display:flex;align-items:center;gap:4px;"><span style="width:14px;height:14px;border-radius:50%;background:rgba(239,68,68,1);"></span> mais</span>
-          </div>
-        </div>
-      </div>
+      <!-- A aba "Gols Sofridos" saiu daqui: virou uma CAMADA, aplicada aos
+           dois mapas acima. Antes era uma terceira quadra desenhada com
+           números estimados a partir dos gols, e não com posições medidas. -->
       <!-- Distribuições -->
       <div id="hm-distrib" class="hm-tab">
         <div class="card" style="max-width:560px;">
