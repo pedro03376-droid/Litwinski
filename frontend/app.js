@@ -8600,10 +8600,17 @@ let _penGkLado = 'esq';
 let _penGkResult = 'defendeu';
 // Estado do formulário — preserva o que foi digitado entre redesenhos.
 let _penForm = {};
+// Preserva o que já foi digitado antes de redesenhar. A exceção existe
+// porque quem PREENCHE o formulário por código (nova cobrança da mesma
+// jogadora) seria desfeito por esta função: ela leria os campos ainda
+// vazios do DOM por cima dos valores recém-colocados.
+let _penIgnorarCaptura = false;
 function _penCaptureForm() {
+  if (_penIgnorarCaptura) { _penIgnorarCaptura = false; return; }
   const g = id => { const e = document.getElementById(id); return e ? e.value : undefined; };
   ['pen-bat-equipe', 'pen-bat-jogador', 'pen-bat-num', 'pen-bat-pe', 'pen-bat-pais', 'pen-bat-obs',
-   'pen-gk-equipe', 'pen-gk-nome', 'pen-gk-momento', 'pen-gk-obs'].forEach(id => {
+   'pen-gk-equipe', 'pen-gk-nome', 'pen-gk-momento', 'pen-gk-obs',
+   'pen-nossa-equipe', 'pen-nossa-batedor', 'pen-nossa-obs'].forEach(id => {
     const v = g(id); if (v !== undefined) _penForm[id] = v;
   });
 }
@@ -8901,6 +8908,35 @@ function _penRenderNossa() {
   return form + cards;
 }
 
+/* Prepara o formulário para mais uma cobrança de quem já está registrado.
+   Copia equipe, número, pé e país do registro anterior — esses dados são
+   da jogadora, não da cobrança, e não mudam entre uma e outra. O que fica
+   em branco é o que de fato muda: a colocação, o resultado e a
+   observação. */
+function penNovaCobranca(equipe, jogador) {
+  const ant = DB.penaltis.filter(p => p.type === 'batedor' && p.equipe === equipe && p.jogador === jogador)
+    .sort((a, b) => (b.ts || 0) - (a.ts || 0))[0];
+  if (!ant) { toast('Não encontrei essa jogadora.', 'error'); return; }
+  _penForm['pen-bat-equipe']  = ant.equipe || '';
+  _penForm['pen-bat-jogador'] = ant.jogador || '';
+  _penForm['pen-bat-num']     = ant.numero || '';
+  _penForm['pen-bat-pe']      = ant.pe || '';
+  _penForm['pen-bat-pais']    = ant.pais || '';
+  _penForm['pen-bat-obs']     = '';
+  _penPend = { gx: null, gy: null };     // a colocação é o que muda
+  _penBatResult = 'gol';
+  _penTab = 'batedores';
+  _penIgnorarCaptura = true;   // senão o render apaga o que acabei de preencher
+  renderPenaltis();
+  // Leva o técnico até o gol para marcar: sem isso o formulário preenchido
+  // fica no topo da página e ele não vê que algo aconteceu.
+  setTimeout(() => {
+    const alvo = document.querySelector('#penaltis-content svg[onclick]');
+    if (alvo) alvo.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  }, 60);
+  toast('Formulário pronto para ' + jogador + '. Marque onde a bola foi.', 'info');
+}
+
 function penDel(id) {
   DB.savePenaltis(DB.penaltis.filter(p => p.id !== id));
   renderPenaltis();
@@ -9143,6 +9179,13 @@ function _penRenderBatedores() {
           ${_penConfBadge(tot)}
         </div>
       </div>
+      <!-- Mais cobranças da MESMA jogadora é o caso comum: a leitura dela
+           só fica confiável com repetição, e o selo de confiança acima diz
+           isso na cara. Obrigar a redigitar equipe, número, pé e país a
+           cada cobrança é o que faz o técnico parar de registrar. -->
+      <button class="btn btn-secondary btn-sm" style="width:100%;margin-bottom:8px;"
+        onclick="penNovaCobranca('${_escJs(eq)}','${_escJs(nome)}')">
+        + Nova cobrança de ${_esc(nome.split(' ')[0])}</button>
       <div style="max-width:280px;margin:0 auto 8px;">${_penGoalSVG(arr, false)}</div>
       ${rec ? `<div style="font-size:12px;background:rgba(59,130,246,.08);border:1px solid rgba(59,130,246,.25);border-radius:8px;padding:8px 10px;"><svg class=ic><use href=#i-target></use></svg> ${rec}</div>` : ''}
       ${arr.some(p => p.obs) ? `<div style="font-size:11px;color:var(--muted);margin-top:6px;">${arr.filter(p => p.obs).map(p => '• ' + _esc(p.obs)).join('<br>')}</div>` : ''}
@@ -14692,7 +14735,7 @@ if ('serviceWorker' in navigator) {
 }
 
 // Versão do app (bate com o cache do Service Worker). Atualize junto com sw.js.
-const APP_VERSION = 'v190';
+const APP_VERSION = 'v191';
 try {
   const _vEl = document.getElementById('app-version');
   if (_vEl) _vEl.textContent = APP_VERSION;

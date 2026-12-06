@@ -156,6 +156,54 @@ module.exports = async function () {
        /alta direita/i.test(registro.texto),
        (registro.texto.match(/entram mais em[^.]*/i) || ['—'])[0]);
 
+    // ── Mais uma cobranca da MESMA jogadora ──────────────────────────
+    // A leitura de uma batedora so fica confiavel com repeticao. Se
+    // registrar a segunda cobranca custa redigitar equipe, numero, pe e
+    // pais, o tecnico para de registrar — e a aba perde o sentido.
+    const repetir = await page.evaluate(() => {
+      penTab('batedores');
+      const pen = DB.penaltis;
+      pen.push({ id: uid(), type: 'batedor', equipe: 'Palmeiras', jogador: 'Carla Souza',
+                 numero: '10', pe: 'E', pais: 'Brasil', gx: .2, gy: .8,
+                 resultado: 'gol', obs: 'bate forte', ts: Date.now() });
+      DB.savePenaltis(pen);
+      renderPenaltis();
+      const temBotao = [...document.querySelectorAll('#penaltis-content button')]
+        .some(b => /Nova cobran[çc]a de Carla/i.test(b.textContent));
+
+      penNovaCobranca('Palmeiras', 'Carla Souza');
+      const campo = id => (document.getElementById(id) || {}).value;
+      return { temBotao,
+               equipe: campo('pen-bat-equipe'), jogador: campo('pen-bat-jogador'),
+               numero: campo('pen-bat-num'), pe: campo('pen-bat-pe'), pais: campo('pen-bat-pais'),
+               // o que MUDA entre uma cobranca e outra tem de vir limpo
+               obs: campo('pen-bat-obs'), colocacao: _penPend.gx };
+    });
+    ok('cada jogadora registrada ganha o botao de nova cobranca',
+       repetir.temBotao, JSON.stringify(repetir));
+    ok('o formulario volta com os dados DELA preenchidos',
+       repetir.equipe === 'Palmeiras' && repetir.jogador === 'Carla Souza' &&
+       repetir.numero === '10' && repetir.pe === 'E' && repetir.pais === 'Brasil',
+       JSON.stringify(repetir));
+    ok('…e com a colocacao e a observacao em branco, que e o que muda',
+       repetir.colocacao === null && repetir.obs === '', JSON.stringify(repetir));
+
+    // A segunda cobranca tem de entrar na MESMA jogadora, nao criar outra.
+    const somou = await page.evaluate(() => {
+      _penPend = { gx: .85, gy: .2 };
+      _penBatResult = 'defendido';
+      penAddBatedor();
+      const dela = DB.penaltis.filter(p => p.type === 'batedor' &&
+        p.equipe === 'Palmeiras' && p.jogador === 'Carla Souza');
+      const nomes = new Set(DB.penaltis.filter(p => p.type === 'batedor').map(p => p.jogador));
+      return { cobrancas: dela.length, jogadorasDistintas: nomes.size,
+               zonas: dela.map(p => _penZona5(p.gx, p.gy)) };
+    });
+    ok('a nova cobranca soma na mesma jogadora, sem duplicar o cartao',
+       somou.cobrancas === 2, JSON.stringify(somou));
+    ok('e as duas colocacoes diferentes ficam guardadas',
+       somou.zonas.length === 2 && somou.zonas[0] !== somou.zonas[1], JSON.stringify(somou));
+
     ok('nenhum erro de JavaScript na aba de pênaltis',
        erros.length === 0, erros.slice(0, 3).join(' | '));
   } finally {
