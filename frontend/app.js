@@ -4347,16 +4347,16 @@ const REACAO_MODES = {
   escolha:    { label: 'Escolha', icon: '🔀', rounds: 6, ref: 430, acc: true, desc: 'A bola tem cor: 🔵 AZUL toque à ESQUERDA, 🔴 VERMELHA à DIREITA (Lei de Hick — decidir custa tempo).' },
   periferico: { label: 'Periférica', icon: '👁️', rounds: 6, ref: 320, desc: 'Olhe no ponto central e toque o alvo que piscar na borda. Treina a visão periférica.' },
   // ── Modos de quadra: o estímulo é para o CORPO, não para o dedo ─────
-  cantos:    { label: "Cantos do gol", icon: "🥅", rounds: 8, ref: 700, acc: true, quadra: true, pronto: false,
+  cantos:    { label: "Cantos do gol", icon: "🥅", rounds: 8, ref: 700, acc: true, quadra: true,
     zonas: true,
     desc: 'Acende um canto da baliza (as mesmas 5 zonas do heatmap) e ela cai naquele canto. Com o corpo, o tempo inclui o deslocamento — por isso a referência é bem maior que a de um toque de dedo.' },
-  audio:     { label: "Comando por áudio", icon: "🔊", rounds: 8, ref: 420, acc: true, quadra: true, pronto: false,
+  audio:     { label: "Comando por áudio", icon: "🔊", rounds: 8, ref: 420, acc: true, quadra: true,
     audio: true, zonas: true,
     desc: 'O comando vem falado ("esquerda alta", "baixa direita"). Dá para treinar de costas para a tela, ou somar carga quando ela já está olhando a bola.' },
-  sequencia: { label: "Sequência", icon: "🔢", rounds: 5, ref: 2200, acc: true, quadra: true, pronto: false,
+  sequencia: { label: "Sequência", icon: "🔢", rounds: 5, ref: 2200, acc: true, quadra: true,
     zonas: true, seq: true,
     desc: 'Dois ou três cantos em ordem; ela repete na mesma ordem. Treina memória de trabalho sob pressão, não só reflexo.' },
-  engano:    { label: "Estímulo com engano", icon: "🔁", rounds: 8, ref: 820, acc: true, quadra: true, pronto: false,
+  engano:    { label: "Estímulo com engano", icon: "🔁", rounds: 8, ref: 820, acc: true, quadra: true,
     zonas: true, engana: true,
     desc: 'Acende um canto e troca no último instante. Treina parar e corrigir — o que acontece em desvio e rebote.' },
 };
@@ -4382,7 +4382,25 @@ const REACAO_ZONAS = [
   { k:'be', rot:'BAIXA<br>ESQUERDA',fala:'baixa esquerda',col:0, row:1 },
   { k:'bd', rot:'BAIXA<br>DIREITA', fala:'baixa direita', col:2, row:1 },
 ];
-let _reac = { gkId: '', mode: 'reflexo', round: 0, times: [], errors: 0, running: false, waiting: false, target: -1, color: '', isGo: true, startTs: 0, lights: 0, phase: '', timers: [] };
+let _reac = { gkId: '', mode: 'reflexo', round: 0, times: [], errors: 0, running: false, waiting: false, target: -1, color: '', isGo: true, startTs: 0, lights: 0, phase: '', timers: [],
+  medicao: 'toque', quadra: false, zona: '', seq: [], seqIdx: 0, reps: 0, intervalo: [1200, 3200] };
+// Estado preservado entre aberturas do modal: o técnico configura uma vez e
+// repete a série várias vezes no mesmo treino.
+let _reacPrefs = { medicao: null, quadra: null, intervalo: null, rounds: {} };
+
+function _reacCfg() { return REACAO_MODES[_reac.mode] || REACAO_MODES.reflexo; }
+// Modo de quadra começa em "você encerra": é o uso real, com a goleira longe
+// do aparelho. Modo clássico começa no dedo dela, que é como sempre foi.
+function _reacMedicaoPadrao(modo) { return (REACAO_MODES[modo] || {}).quadra ? 'tecnico' : 'toque'; }
+function _reacZonaSorteia(exceto) {
+  const op = REACAO_ZONAS.filter(z => z.k !== exceto);
+  return op[Math.floor(Math.random() * op.length)];
+}
+function _reacZona(k) { return REACAO_ZONAS.find(z => z.k === k); }
+function _reacEspera() {
+  const [a, b] = _reac.intervalo;
+  return a + Math.random() * Math.max(1, b - a);
+}
 
 /* ── Som ───────────────────────────────────────────────────────────────
    Bipe por Web Audio (toca na hora, sem baixar arquivo) e, quando o
@@ -4442,13 +4460,26 @@ async function _reacTelaCheia(ligar) {
 }
 
 function _reacClear() { (_reac.timers || []).forEach(t => clearTimeout(t)); _reac.timers = []; }
-function reacaoStop() { _reacClear(); _reac.running = false; }
+// Todo caminho de saída passa por aqui — inclusive o X do modal. Devolver
+// a tela ao normal aqui evita o app ficar sem os botões flutuantes, ou
+// preso em tela cheia, porque alguém fechou por um caminho que eu esqueci.
+function reacaoStop() {
+  _reacClear(); _reac.running = false;
+  _mcFabVisivel(true);
+  _reacTelaCheia(false); _reacManterAcesa(false);
+  try { if (window.speechSynthesis) speechSynthesis.cancel(); } catch (e) {}
+}
 function _reacaoSetGk(v) { _reac.gkId = v; renderReacao(); }
 function reacaoMode(m) { if (_reac.running) return; _reac.mode = m; _reac.times = []; _reac.errors = 0; renderReacao(); }
 
 function openReacao() {
   _reacClear();
-  _reac = { gkId: _reac.gkId || (DB.goleiras[0] && DB.goleiras[0].id) || '', mode: _reac.mode || 'reflexo', round: 0, times: [], errors: 0, running: false, waiting: false, target: -1, color: '', isGo: true, startTs: 0, lights: 0, phase: '', timers: [] };
+  const _modo = _reac.mode || 'reflexo';
+  _reac = { gkId: _reac.gkId || (DB.goleiras[0] && DB.goleiras[0].id) || '', mode: _modo, round: 0, times: [], errors: 0, running: false, waiting: false, target: -1, color: '', isGo: true, startTs: 0, lights: 0, phase: '', timers: [],
+    medicao: _reacPrefs.medicao || _reacMedicaoPadrao(_modo),
+    quadra: _reacPrefs.quadra !== null ? _reacPrefs.quadra : !!(REACAO_MODES[_modo] || {}).quadra,
+    zona: '', seq: [], seqIdx: 0, reps: 0,
+    intervalo: _reacPrefs.intervalo || [1200, 3200] };
   let modal = document.getElementById('reacao-modal');
   if (!modal) { modal = document.createElement('div'); modal.id = 'reacao-modal'; modal.className = 'modal-backdrop'; document.body.appendChild(modal); }
   modal.innerHTML = `
@@ -4460,10 +4491,35 @@ function openReacao() {
   renderReacao();
 }
 
-function reacaoStart() {
+async function reacaoStart() {
   if (!_reac.gkId) { toast('Selecione a goleira.', 'error'); return; }
   _reacClear();
-  _reac.round = 0; _reac.times = []; _reac.errors = 0; _reac.running = true;
+  _reac.round = 0; _reac.times = []; _reac.errors = 0; _reac.reps = 0;
+  _reac.zona = ''; _reac.seq = []; _reac.seqIdx = 0;
+  _reac.running = true;
+  if (_reacCfg().zonas) {
+    // O som precisa ser destravado por um gesto do usuário; este clique é
+    // esse gesto. Sem o toque mudo aqui, o primeiro bipe da série sairia
+    // engasgado ou não sairia — e é justamente o primeiro que importa.
+    _reacBipe(440, 25);
+    // Os botões flutuantes moram no canto inferior direito — exatamente
+    // sobre o "Baixa direita". Com a atleta caindo, um toque errado ali
+    // abre um menu no meio do treino.
+    _mcFabVisivel(false);
+    renderReacao();
+    await _reacTelaCheia(true);
+    await _reacManterAcesa(true);
+  }
+  // Contagem antes de começar: o técnico precisa de tempo para largar o
+  // aparelho e a goleira para se posicionar.
+  if (_reacCfg().zonas) {
+    _reac.phase = 'wait'; renderReacao();
+    for (let i = 3; i >= 1; i--) {
+      _reac.timers.push(setTimeout(() => { _reacBipe(520, 80); }, (3 - i) * 800));
+    }
+    _reac.timers.push(setTimeout(() => { _reacBipe(900, 180); _reacNext(); }, 2400));
+    return;
+  }
   _reacNext();
 }
 function _reacRounds() { return REACAO_MODES[_reac.mode].rounds; }
@@ -4480,6 +4536,38 @@ function _reacNext() {
     _reac.timers.push(setTimeout(() => { _reac.lights = 0; _reac.phase = 'go'; _reac.waiting = false; _reac.startTs = performance.now(); renderReacao(); }, off));
     return;
   }
+  /* ── Modos de quadra ────────────────────────────────────────────────
+     Aqui o estímulo é para o corpo. O intervalo é sorteado dentro da
+     faixa que o técnico escolheu — intervalo fixo vira ritmo, e ritmo a
+     goleira antecipa: ela passa a sair antes do sinal e o número deixa de
+     medir reação.                                                       */
+  if (_reacCfg().zonas) {
+    const esperaQ = _reacEspera();
+    _reac.timers.push(setTimeout(() => {
+      _reac.waiting = false; _reac.phase = 'go';
+      if (m === 'sequencia') { _reacMostraSequencia(); return; }
+      const z = _reacZonaSorteia();
+      _reac.zona = z.k; _reac.startTs = performance.now();
+      if (_reacCfg().audio) _reacFala(z.fala); else _reacBipe(760, 90);
+      renderReacao();
+      // Engano: o canto troca no último instante, e o alvo que vale é o
+      // SEGUNDO. É o lance de desvio e rebote, treinado de propósito.
+      if (m === 'engano') {
+        const trocaEm = 240 + Math.random() * 260;
+        _reac.timers.push(setTimeout(() => {
+          const z2 = _reacZonaSorteia(z.k);
+          _reac.zona = z2.k; _reac.startTs = performance.now();
+          if (_reacCfg().audio) _reacFala(z2.fala); else _reacBipe(1080, 110);
+          renderReacao();
+          _reacAgendaFimDaRodada();
+        }, trocaEm));
+      } else {
+        _reacAgendaFimDaRodada();
+      }
+    }, esperaQ));
+    return;
+  }
+
   const delay = 700 + Math.random() * 1900;
   _reac.timers.push(setTimeout(() => {
     _reac.waiting = false; _reac.phase = 'go'; _reac.startTs = performance.now();
@@ -4492,10 +4580,184 @@ function _reacNext() {
     renderReacao();
   }, delay));
 }
-function _reacRecord(ms) { _reac.times.push(ms); _reac.target = -1; _reac.phase = 'wait'; renderReacao(); setTimeout(_reacNext, 320); }
+function _reacRecord(ms) { _reac.times.push(ms); _reac.reps++; _reac.target = -1; _reac.zona = ''; _reac.phase = 'wait'; renderReacao(); setTimeout(_reacNext, 320); }
 function _reacFalseStart(msg) { _reacClear(); _reac.errors++; toast(msg || 'Cedo demais!', 'error'); _reac.round--; _reac.phase = 'wait'; renderReacao(); setTimeout(_reacNext, 500); }
 
 // Toque genérico: kind = 'cell'|'side'|'go'
+/* ── Controles da série ────────────────────────────────────────────── */
+function _reacSetMedicao(v) { _reac.medicao = v; _reacPrefs.medicao = v; _reac.times = []; _reac.errors = 0; _reac.reps = 0; renderReacao(); }
+function _reacSetIntervalo(i, v) {
+  const n = Math.max(300, Math.min(9000, parseInt(v, 10) || 0));
+  _reac.intervalo[i] = n;
+  if (_reac.intervalo[0] > _reac.intervalo[1]) _reac.intervalo[1] = _reac.intervalo[0] + 200;
+  _reacPrefs.intervalo = _reac.intervalo.slice();
+  renderReacao();
+}
+function _reacControlesHTML() {
+  if (_reac.running) return '';
+  const cfg = _reacCfg();
+  const op = (k) => '<option value="' + k + '"' + (_reac.medicao === k ? ' selected' : '') + '>' +
+    REACAO_MEDICAO[k].rot + '</option>';
+  return '<div style="border:1px solid var(--border);border-radius:10px;padding:10px;margin-bottom:10px;">' +
+    '<div style="font-size:11px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.6px;margin-bottom:6px;">Como medir</div>' +
+    '<select class="form-select" style="width:100%;" onchange="_reacSetMedicao(this.value)">' +
+      op('toque') + op('tecnico') + op('estimulo') + '</select>' +
+    '<div style="font-size:11px;color:var(--muted);margin-top:6px;">' + REACAO_MEDICAO[_reac.medicao].desc + '</div>' +
+    (cfg.zonas
+      ? '<div style="display:flex;gap:8px;align-items:end;margin-top:10px;">' +
+          '<div style="flex:1;"><label class="form-label" style="font-size:10px;" for="reac-int-min">Intervalo mín. (ms)</label>' +
+            '<input class="form-input" id="reac-int-min" type="number" min="300" max="9000" step="100" value="' + _reac.intervalo[0] + '" onchange="_reacSetIntervalo(0,this.value)"></div>' +
+          '<div style="flex:1;"><label class="form-label" style="font-size:10px;" for="reac-int-max">máx. (ms)</label>' +
+            '<input class="form-input" id="reac-int-max" type="number" min="300" max="9000" step="100" value="' + _reac.intervalo[1] + '" onchange="_reacSetIntervalo(1,this.value)"></div>' +
+        '</div>' +
+        '<div style="font-size:11px;color:var(--muted);margin-top:6px;">O intervalo é sorteado dentro da faixa. Faixa estreita vira ritmo, e ritmo ela antecipa — sai antes do sinal e o número deixa de medir reação.</div>'
+      : '') +
+    (cfg.audio && !_reacVozDisponivel()
+      ? '<div style="font-size:11px;color:var(--warning);margin-top:8px;">Este aparelho não tem voz em português instalada: o comando sai como bipe, sem dizer o canto. Para o modo falado, use outro aparelho.</div>'
+      : '') +
+  '</div>';
+}
+
+/* ── A tela de quadra ──────────────────────────────────────────────────
+   Aparelho apoiado no chão ou na trave, goleira a metros de distância. O
+   que vale aqui é o oposto do resto do app: nada de informação, tudo de
+   contraste e tamanho. O canto aceso ocupa um terço da tela e o resto
+   some, porque ela vai ler isso de relance, caindo.                    */
+function _reacQuadraHTML() {
+  const cfg = _reacCfg();
+  const ativo = _reac.zona;
+  const mostrando = _reac.phase === 'mostrando';
+  const vale = _reac.phase === 'go';
+  const cor = mostrando ? '245,197,66' : '16,185,129';
+
+  const cel = (z) => {
+    const on = ativo === z.k;
+    const clicavel = _reac.medicao === 'toque' && cfg.zonas;
+    return '<button ' + (clicavel ? 'onclick="reacaoQuadraTap(\'' + z.k + '\')"' : 'tabindex="-1"') +
+      ' style="border:2px solid ' + (on ? 'rgba(' + cor + ',.9)' : 'rgba(255,255,255,.10)') + ';' +
+      'background:' + (on ? 'radial-gradient(circle,rgba(' + cor + ',1),rgba(' + cor + ',.55))' : 'rgba(255,255,255,.03)') + ';' +
+      'border-radius:14px;color:' + (on ? '#04121b' : 'rgba(255,255,255,.22)') + ';' +
+      'font-weight:900;font-size:clamp(13px,3.4vw,26px);line-height:1.05;cursor:' + (clicavel ? 'pointer' : 'default') + ';' +
+      'font-family:var(--font);display:flex;align-items:center;justify-content:center;text-align:center;padding:4px;' +
+      'transition:background .04s,border-color .04s;">' + z.rot + '</button>';
+  };
+  const vazio = '<div style="border-radius:14px;border:2px dashed rgba(255,255,255,.07);"></div>';
+
+  // Em "você encerra", a tela inteira é o botão de parar o cronômetro:
+  // o técnico não deve precisar mirar em nada com a atleta caindo.
+  const capaClique = (_reac.medicao === 'tecnico' && vale)
+    ? '<button onclick="reacaoQuadraTap()" aria-label="Encerrar a repetição" style="position:absolute;inset:0;background:transparent;border:none;cursor:pointer;z-index:5;"></button>' : '';
+
+  let aviso = '';
+  if (_reac.phase === 'wait') aviso = 'prepare-se…';
+  else if (mostrando) aviso = 'DECORE A ORDEM';
+  else if (_reac.mode === 'sequencia') aviso = 'REPITA — ' + (_reac.seqIdx + 1) + 'º de ' + _reac.seq.length;
+  else if (_reac.medicao === 'tecnico') aviso = 'toque em QUALQUER lugar quando ela completar';
+  else if (_reac.medicao === 'estimulo') aviso = 'repetição ' + _reac.reps;
+  else aviso = 'toque no canto aceso';
+
+  // Rodando, a tela de quadra SAI do modal e toma o aparelho inteiro.
+  // Dentro do modal ela nasceu espremida e cortada — num celular deitado,
+  // apoiado na trave, o estímulo ficava do tamanho de um botão. Parada,
+  // fica embutida como prévia, para o técnico conferir antes de largar o
+  // aparelho no chão.
+  const caixa = _reac.running
+    ? 'position:fixed;inset:0;z-index:9999;border-radius:0;padding:12px;'
+    : 'position:relative;border-radius:14px;padding:10px;min-height:46vh;';
+  return '<div id="reacao-quadra" style="' + caixa + 'background:#05070d;' +
+      'display:flex;flex-direction:column;gap:8px;">' +
+    capaClique +
+    '<div style="display:flex;justify-content:space-between;align-items:center;font-size:12px;color:rgba(255,255,255,.55);">' +
+      '<span>' + cfg.icon + ' ' + cfg.label + ' · ' + _reac.round + '/' + _reacRounds() + '</span>' +
+      '<button onclick="reacaoEncerrarQuadra()" style="z-index:6;background:rgba(239,68,68,.18);border:1px solid rgba(239,68,68,.5);color:#FCA5A5;border-radius:8px;padding:6px 12px;font-size:12px;font-weight:700;cursor:pointer;font-family:var(--font);">Parar</button>' +
+    '</div>' +
+    '<div style="flex:1;display:grid;grid-template-columns:1fr 1fr 1fr;grid-template-rows:1fr 1fr;gap:8px;">' +
+      cel(REACAO_ZONAS[0]) + cel(REACAO_ZONAS[1]) + cel(REACAO_ZONAS[2]) +
+      cel(REACAO_ZONAS[3]) + vazio + cel(REACAO_ZONAS[4]) +
+    '</div>' +
+    // A baliza embaixo deixa claro que a grade é a boca do gol vista de
+    // frente, e não uma grade qualquer de botões.
+    '<div style="height:8px;border-radius:4px;background:rgba(255,255,255,.14);"></div>' +
+    '<div style="text-align:center;font-size:clamp(11px,2.6vw,15px);font-weight:700;color:' +
+      (vale ? 'rgba(255,255,255,.8)' : 'rgba(255,255,255,.4)') + ';">' + aviso + '</div>' +
+  '</div>';
+}
+
+async function reacaoEncerrarQuadra() {
+  reacaoStop();
+  await _reacTelaCheia(false);
+  await _reacManterAcesa(false);
+  _mcFabVisivel(true);
+  renderReacao();
+}
+
+/* ── Sequência: mostra 2 ou 3 cantos, depois ela repete na ordem ─────── */
+function _reacMostraSequencia() {
+  const n = 2 + (_reac.round > 2 ? 1 : 0);      // aumenta a carga no meio da série
+  _reac.seq = []; _reac.seqIdx = 0;
+  let ant = null;
+  for (let i = 0; i < n; i++) { const z = _reacZonaSorteia(ant); _reac.seq.push(z.k); ant = z.k; }
+  _reac.phase = 'mostrando';
+  _reac.seq.forEach((k, i) => {
+    _reac.timers.push(setTimeout(() => {
+      _reac.zona = k;
+      if (_reacCfg().audio) _reacFala(_reacZona(k).fala); else _reacBipe(700 + i * 120, 110);
+      renderReacao();
+      _reac.timers.push(setTimeout(() => { _reac.zona = ''; renderReacao(); }, 480));
+    }, i * 760));
+  });
+  // Terminada a demonstração, começa a valer o tempo dela.
+  _reac.timers.push(setTimeout(() => {
+    _reac.phase = 'go'; _reac.seqIdx = 0; _reac.zona = ''; _reac.startTs = performance.now();
+    _reacBipe(1200, 150);
+    renderReacao();
+    _reacAgendaFimDaRodada();
+  }, _reac.seq.length * 760 + 260));
+}
+
+/* Sem cronômetro, ninguém encerra a repetição: a própria série anda.
+   Com cronômetro, há um teto — se ninguém responder, a rodada expira em
+   vez de travar o treino com o aparelho no chão.                       */
+function _reacAgendaFimDaRodada() {
+  if (_reac.medicao === 'estimulo') {
+    _reac.timers.push(setTimeout(() => {
+      _reac.reps++; _reac.zona = ''; _reac.phase = 'wait'; renderReacao();
+      _reac.timers.push(setTimeout(_reacNext, 300));
+    }, 1100));
+  } else {
+    _reac.timers.push(setTimeout(() => {
+      if (!_reac.running || _reac.phase !== 'go') return;
+      _reac.errors++; _reac.zona = ''; _reac.phase = 'wait';
+      toast('Sem resposta nesta repetição.', 'info');
+      renderReacao();
+      _reac.timers.push(setTimeout(_reacNext, 300));
+    }, 6000));
+  }
+}
+
+// Toque em qualquer lugar da tela de quadra: encerra a repetição.
+function reacaoQuadraTap(zonaK) {
+  if (!_reac.running || _reac.phase !== 'go') return;
+  const ms = Math.round(performance.now() - _reac.startTs);
+  const cfg = _reacCfg();
+
+  if (_reac.mode === 'sequencia' && _reac.medicao === 'toque') {
+    const esperada = _reac.seq[_reac.seqIdx];
+    if (zonaK !== esperada) { _reacClear(); _reac.errors++; toast('Fora de ordem.', 'error');
+      _reac.phase = 'wait'; renderReacao(); _reac.timers.push(setTimeout(_reacNext, 400)); return; }
+    _reac.seqIdx++;
+    if (_reac.seqIdx < _reac.seq.length) { renderReacao(); return; }   // ainda faltam cantos
+    _reacClear(); _reacRecord(ms); return;
+  }
+  // Com o técnico encerrando, o toque é só o cronômetro: não há zona a
+  // conferir, porque quem tocou não foi ela.
+  if (_reac.medicao === 'toque' && cfg.zonas && zonaK && zonaK !== _reac.zona) {
+    _reac.errors++; toast('Canto errado.', 'error'); return;
+  }
+  _reacClear();
+  _reacRecord(ms);
+}
+
 function reacaoTap(kind, val) {
   if (!_reac.running) return;
   const m = _reac.mode;
@@ -4530,6 +4792,18 @@ function _reacLevel(avg, ref) {
 }
 function _reacFinish() {
   _reacClear(); _reac.running = false;
+  _reacTelaCheia(false); _reacManterAcesa(false);
+  _mcFabVisivel(true);
+  _reacBipe(640, 90);
+  _reac.timers.push(setTimeout(() => _reacBipe(880, 220), 130));
+  // Sem cronômetro não há tempo para guardar. Gravar um zero, ou tratar a
+  // série como se tivesse medido algo, poluiria o recorde dela com um
+  // número que ninguém mediu.
+  if (_reac.medicao === 'estimulo') {
+    toast('Série concluída: ' + _reac.reps + ' repetição(ões).', 'success');
+    renderReacao();
+    return;
+  }
   const valid = _reac.times.filter(t => t > 0);
   const avg = valid.length ? Math.round(valid.reduce((a, b) => a + b, 0) / valid.length) : 0;
   const cfg = REACAO_MODES[_reac.mode];
@@ -4540,15 +4814,24 @@ function _reacFinish() {
     // Histórico (evolução ao longo do tempo)
     try {
       const h = DB.reacao_hist;
-      const hrec = { id: _uid(), gkId: _reac.gkId, mode: _reac.mode, avg, acc: Math.max(0, acc), ts: Date.now() };
+      // `medicao` viaja com o número. Um tempo medido pelo dedo dela e um
+      // medido pelo técnico encerrando o lance não são a mesma grandeza —
+      // o segundo carrega a reação do técnico e o deslocamento dela. Sem
+      // esta marca, trocar de método faria a atleta "piorar" no gráfico
+      // sem ter piorado em nada.
+      const hrec = { id: _uid(), gkId: _reac.gkId, mode: _reac.mode, medicao: _reac.medicao,
+                     quadra: !!_reac.quadra, avg, acc: Math.max(0, acc), ts: Date.now() };
       h.push(hrec); DB.saveReacaoHist(h.slice(-300));
       cloudSet('reacao_hist', hrec);
     } catch (e) {}
-    const id = _reac.gkId + '_' + _reac.mode;
+    // A medição entra na CHAVE do recorde: cada método tem o seu, e eles
+    // nunca disputam entre si.
+    const id = _reac.gkId + '_' + _reac.mode + '_' + _reac.medicao;
     const list = DB.reacao; const i = list.findIndex(x => x.id === id);
     const prev = i >= 0 ? list[i] : null;
     if (!prev || avg < prev.bestAvg) {
-      const rec = { id, gkId: _reac.gkId, mode: _reac.mode, nome: gk ? gk.nome : '—', bestAvg: avg, acc: Math.max(0, acc), ts: Date.now() };
+      const rec = { id, gkId: _reac.gkId, mode: _reac.mode, medicao: _reac.medicao,
+                    nome: gk ? gk.nome : '—', bestAvg: avg, acc: Math.max(0, acc), ts: Date.now() };
       if (i >= 0) list[i] = rec; else list.push(rec);
       DB.saveReacao(list);
       try { cloudSet('reacao', rec); } catch (e) {}
@@ -4571,7 +4854,8 @@ function renderReacao() {
 
   // Área de jogo por modo
   let play = '';
-  if (_reac.mode === 'largada') {
+  if (cfg.zonas) { play = _reacQuadraHTML(); }
+  else if (_reac.mode === 'largada') {
     const lightRow = Array.from({ length: 5 }, (_, i) =>
       `<div style="width:34px;height:34px;border-radius:50%;background:${_reac.lights > i ? '#EF4444' : 'rgba(255,255,255,.08)'};box-shadow:${_reac.lights > i ? '0 0 12px #EF4444' : 'none'};"></div>`
     ).join('');
@@ -4622,17 +4906,26 @@ function renderReacao() {
     status = `<div style="font-size:12px;color:var(--muted);margin:8px 0;text-align:center;">${cfg.desc}</div>`;
   }
 
-  const ranking = DB.reacao.filter(r => r.mode === _reac.mode).sort((a, b) => a.bestAvg - b.bestAvg).slice(0, 5);
-  const hist = DB.reacao_hist.filter(h => h.gkId === _reac.gkId && h.mode === _reac.mode).sort((a, b) => a.ts - b.ts);
+  // Registros antigos não têm `medicao`: nasceram do dedo da goleira na
+  // tela, que era o único jeito. Tratá-los como 'toque' mantém o histórico
+  // dela íntegro em vez de somi-lo ou de misturá-lo com o método novo.
+  const _med = r => r.medicao || 'toque';
+  const ranking = DB.reacao.filter(r => r.mode === _reac.mode && _med(r) === _reac.medicao)
+    .sort((a, b) => a.bestAvg - b.bestAvg).slice(0, 5);
+  const hist = DB.reacao_hist.filter(h => h.gkId === _reac.gkId && h.mode === _reac.mode && _med(h) === _reac.medicao)
+    .sort((a, b) => a.ts - b.ts);
 
   body.innerHTML =
     `<select class="form-select" style="width:100%;margin-bottom:10px;" onchange="_reacaoSetGk(this.value)" ${_reac.running ? 'disabled' : ''}><option value="">— goleira —</option>${gkOpts}</select>` +
     `<div style="font-size:11px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.6px;margin-bottom:4px;">Estilo de exercício</div>` +
-    modeSel +
+    modeSel + _reacControlesHTML() +
     status + play +
     `<button class="btn btn-primary" style="width:100%;margin-top:14px;" onclick="reacaoStart()" ${_reac.running ? 'disabled' : ''}>${avg && !_reac.running ? '↻ Repetir' : '▶ Começar'}</button>` +
     (hist.length >= 2 && !_reac.running ? `<div style="margin-top:16px;"><div style="font-size:11px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.6px;margin-bottom:6px;"><svg class=ic><use href=#i-trend-up></use></svg> Evolução (${cfg.label})</div><div style="height:130px;"><canvas id="reac-evol"></canvas></div></div>` : '') +
-    (ranking.length ? `<div style="margin-top:16px;"><div style="font-size:11px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.6px;margin-bottom:6px;"><svg class=ic><use href=#i-trophy></use></svg> Recordes — ${cfg.label}</div>` +
+    (ranking.length ? `<div style="margin-top:16px;"><div style="font-size:11px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.6px;margin-bottom:6px;"><svg class=ic><use href=#i-trophy></use></svg> Recordes — ${cfg.label}` +
+      // O rótulo da medição no título não é enfeite: sem ele, dois rankings
+      // de grandezas diferentes parecem o mesmo ranking.
+      `<span style="font-weight:600;text-transform:none;letter-spacing:0;"> · ${REACAO_MEDICAO[_reac.medicao].rot.toLowerCase()}</span></div>` +
       ranking.map((r, i) => `<div style="display:flex;gap:8px;font-size:13px;padding:4px 0;border-bottom:1px solid rgba(255,255,255,.05);"><span style="width:20px;color:var(--muted);">${i + 1}º</span><span style="flex:1;">${_esc(r.nome)}</span><b>${r.bestAvg} ms</b></div>`).join('') + '</div>' : '');
 
   // Gráfico de evolução (após o HTML estar no DOM)
@@ -6958,9 +7251,14 @@ function mcPerguntarZonaGol(origemRotulo) {
   _mcFabVisivel(false);
 }
 
+// Esconde os botões que flutuam sobre tudo (ação rápida e rolagem). Eles
+// moram no canto inferior direito, que é exatamente onde cai o polegar —
+// e onde ficam o "Baixa direita" do Match Center e o da tela de quadra.
 function _mcFabVisivel(v) {
-  const fab = document.getElementById('fab-btn');
-  if (fab) fab.style.display = v ? '' : 'none';
+  ['fab-btn', 'scroll-helper'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.style.display = v ? '' : 'none';
+  });
 }
 
 // 2º toque: anexa a zona AO MESMO lance, para desfazer levar tudo junto.
@@ -14224,7 +14522,7 @@ if ('serviceWorker' in navigator) {
 }
 
 // Versão do app (bate com o cache do Service Worker). Atualize junto com sw.js.
-const APP_VERSION = 'v188';
+const APP_VERSION = 'v189';
 try {
   const _vEl = document.getElementById('app-version');
   if (_vEl) _vEl.textContent = APP_VERSION;
