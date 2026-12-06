@@ -9,7 +9,11 @@
  *   - the page can scroll vertically (menu/dashboard "no scroll" bug)
  * Exits non-zero on the first failure.
  */
-const { chromium } = require('playwright');
+const playwright = require('playwright');
+// Mesma descoberta de navegador que a suite usa. Sem ela, este arquivo
+// chamava chromium.launch() direto e parava de rodar fora do CI sempre que
+// a versao do Playwright e a do navegador instalado se separavam.
+const { abrirNavegador } = require('./test/harness');
 const path = require('path');
 
 const fs = require('fs');
@@ -31,7 +35,7 @@ const fail = (m) => { console.error('  ✗ ' + m); failures++; };
 const ok = (m) => console.log('  ✓ ' + m);
 
 async function run() {
-  const browser = await chromium.launch();
+  const browser = await abrirNavegador(playwright);
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message.split('\n')[0]));

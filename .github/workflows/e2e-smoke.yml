@@ -5,6 +5,8 @@ on:
     paths:
       - 'frontend/**'
       - 'scripts/e2e-smoke.js'
+      - 'package.json'
+      - 'package-lock.json'
       - '.github/workflows/e2e-smoke.yml'
   pull_request:
     paths:
@@ -13,18 +15,20 @@ on:
 
 jobs:
   e2e:
-    # Fixo em 24.04: o Playwright fixado aqui nao suporta o Ubuntu 26.04,
-    # para onde 'ubuntu-latest' migrou. Ver a nota em suite.yml.
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
-          node-version: '20'
-      - name: Install Playwright + Chromium
-        run: |
-          npm init -y >/dev/null 2>&1
-          npm i -D playwright@1.56.1
-          npx playwright install --with-deps chromium
-      - name: Run E2E smoke test
+          node-version: '22'
+          cache: 'npm'
+
+      # Versoes vindas do package-lock.json — ver a nota em suite.yml.
+      - name: Instalar dependencias
+        run: npm ci
+
+      - name: Instalar o Chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: Rodar o teste de fumaca
         run: node scripts/e2e-smoke.js

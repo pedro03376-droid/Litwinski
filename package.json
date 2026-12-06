@@ -1,8 +1,8 @@
 {
-  "dependencies": {
-    "framer-motion": "^12.40.0"
-  },
+  "private": true,
+  "description": "GK Hub — PWA em JavaScript puro. Nao ha dependencia de execucao: o app roda direto no navegador, sem build. O que esta aqui serve so para os testes.",
   "devDependencies": {
-    "axe-core": "^4.10.2"
+    "axe-core": "^4.14.1",
+    "playwright": "^1.65.2"
   }
 }

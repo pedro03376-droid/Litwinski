@@ -166,12 +166,16 @@ export default {
     // A análise do GK Hub é um JSON curto a partir de números já calculados:
     // o Lite dá conta, e troca um ganho de qualidade que ninguém percebe por
     // 25× mais capacidade. O Flash fica como reserva, não como preferência.
-    // Modelos retirados (2.0, 1.5) saíram da lista: eram os 404 do painel.
+    // Modelos retirados saem da lista: enquanto estavam aqui, eram os 404 do
+    // painel. Foram embora o 1.5 e o 2.0 e, em outubro de 2026, o 2.5 (flash
+    // e flash-lite). Ficam só versões vivas e os apelidos "-latest", que o
+    // próprio Google reaponta quando troca a geração — é o que evita esta
+    // lista envelhecer de novo sem ninguém notar.
     [
       'gemini-flash-lite-latest',
-      'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-2.5-flash-lite',
+      'gemini-3.5-flash-lite', 'gemini-3.1-flash-lite',
       'gemini-flash-latest',
-      'gemini-3.5-flash', 'gemini-2.5-flash',
+      'gemini-3.5-flash',
     ].forEach(m=>{if(!candidates.includes(m))candidates.push(m);});
     const prompt = buildPrompt(context);
     let last=null; const tried=[];

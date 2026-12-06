@@ -4,33 +4,35 @@ on:
   push:
     paths:
       - 'frontend/**'
-      - 'scripts/test/**'
+      - 'scripts/**'
       - 'package.json'
+      - 'package-lock.json'
       - '.github/workflows/suite.yml'
   pull_request:
     paths:
       - 'frontend/**'
-      - 'scripts/test/**'
+      - 'scripts/**'
   workflow_dispatch:
 
 jobs:
   suite:
-    # Fixo em 24.04, nao 'latest'. O runner do GitHub passou para o Ubuntu
-    # 26.04 e o Playwright 1.56.1 nao conhece esse sistema: a instalacao do
-    # Chromium aborta antes de qualquer teste rodar. Versao do navegador e
-    # versao do sistema andam juntas; deixar as duas flutuarem quebra a
-    # suite num dia em que ninguem mexeu em nada.
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
-          node-version: '20'
+          node-version: '22'
+          cache: 'npm'
 
-      - name: Instalar Playwright, Chromium e axe-core
-        run: |
-          npm i -D playwright@1.56.1 axe-core@4.10.2
-          npx playwright install --with-deps chromium
+      # As versoes vem do package-lock.json, nao escritas aqui. Antes
+      # estavam fixadas a mao em DOIS workflows: elas envelheceram juntas e,
+      # quando o runner migrou de sistema, a instalacao do navegador parou de
+      # funcionar e a suite reprovou sem ter rodado nada. Um lugar so.
+      - name: Instalar dependencias
+        run: npm ci
 
-      - name: Rodar a suíte
+      - name: Instalar o Chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: Rodar a suite
         run: node scripts/test/run-all.js
