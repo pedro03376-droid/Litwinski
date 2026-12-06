@@ -8648,6 +8648,39 @@ function _penConfBadge(tot) {
   return `<span style="font-size:10px;font-weight:700;color:${c.color};background:${c.color}22;border-radius:20px;padding:2px 8px;">${c.label}</span>`;
 }
 function _penColLabel(c) { return c === 'esq' ? 'esquerda' : c === 'dir' ? 'direita' : 'meio'; }
+
+/* ── A mesma língua do resto do app ────────────────────────────────────
+   Aqui a colocação é guardada como COORDENADA (gx, gy), que é mais rico
+   que zona — e continua sendo. O que faltava era traduzir essa coordenada
+   para as cinco zonas que o heatmap e o treino de reação usam: a ficha
+   dizia "meia altura esquerda" e o treino dizia "alta esquerda", sobre o
+   mesmo gol. O técnico tinha de fazer a conversão de cabeça, e é
+   exatamente aí que a preparação se perde.
+
+   O detalhe fino não some: ele aparece junto. Rebaixar a coordenada para
+   cinco gavetas seria jogar fora a melhor medição que o app tem.      */
+function _penZona5(gx, gy) {
+  if (gx == null || gy == null) return null;
+  const c = _penCol(gx), r = _penRow(gy);
+  if (c === 'centro' || r === 'meio') return 'c';     // miolo da baliza
+  if (r === 'alto') return c === 'esq' ? 'ae' : 'ad';
+  return c === 'esq' ? 'be' : 'bd';
+}
+const _PEN_Z5_ROT = { ae: 'alta esquerda', ad: 'alta direita', c: 'central',
+                      be: 'baixa esquerda', bd: 'baixa direita' };
+function _penZona5Label(gx, gy) {
+  const k = _penZona5(gx, gy);
+  return k ? _PEN_Z5_ROT[k] : '—';
+}
+// Distribuição nas 5 zonas, para falar o mesmo idioma do heatmap.
+function _penZonas5(arr) {
+  const z = { ae: 0, c: 0, ad: 0, be: 0, bd: 0 };
+  let tot = 0;
+  arr.forEach(p => { const k = _penZona5(p.gx, p.gy); if (k) { z[k]++; tot++; } });
+  let dom = null, domN = 0;
+  Object.keys(z).forEach(k => { if (z[k] > domN) { domN = z[k]; dom = k; } });
+  return { z, tot, dom, domN, domRot: dom ? _PEN_Z5_ROT[dom] : '—' };
+}
 function _penRow(gy) { return gy < 0.4 ? 'alto' : gy > 0.66 ? 'rasteiro' : 'meio'; }
 
 function _penGoalTap(evt) {
@@ -8671,7 +8704,12 @@ function _penGoalSVG(placements, tappable) {
   let pend = '';
   if (tappable && _penPend.gx != null) pend = `<circle cx="${(_penPend.gx * W).toFixed(1)}" cy="${(_penPend.gy * H).toFixed(1)}" r="8" fill="none" stroke="#F5C542" stroke-width="3"/><circle cx="${(_penPend.gx * W).toFixed(1)}" cy="${(_penPend.gy * H).toFixed(1)}" r="3.5" fill="#F5C542"/>`;
   // Abertura do gol: x 16..284 (268 largura) · y 16..184 (168 altura) ≈ 3:2
-  return `<svg viewBox="0 0 ${W} ${H}" style="width:100%;max-width:300px;${tappable ? 'touch-action:none;cursor:crosshair;' : ''}border-radius:8px;background:rgba(255,255,255,.02);" ${tappable ? "onclick=\"_penGoalTap(event)\"" : ''}>
+  // O gol de MARCAR cresce até 460px; o de só olhar fica em 300. A 300 de
+  // largura cada terço dava ~100×67 — serve sentado, não serve com o dedo
+  // à beira da quadra, que é onde a disputa de pênaltis é preparada. E a
+  // precisão aqui não é detalhe: o valor desta aba inteira é a coordenada.
+  const larguraMax = tappable ? 460 : 300;
+  return `<svg viewBox="0 0 ${W} ${H}" style="width:100%;max-width:${larguraMax}px;${tappable ? 'touch-action:none;cursor:crosshair;' : ''}border-radius:8px;background:rgba(255,255,255,.02);" ${tappable ? "onclick=\"_penGoalTap(event)\" role=\"application\" aria-label=\"Gol: toque onde a bola foi\"" : ''}>
     <line x1="16" y1="16" x2="284" y2="16" stroke="var(--border-h)" stroke-width="6"/>
     <line x1="16" y1="16" x2="16" y2="184" stroke="var(--border-h)" stroke-width="6"/>
     <line x1="284" y1="16" x2="284" y2="184" stroke="var(--border-h)" stroke-width="6"/>
@@ -8734,6 +8772,133 @@ function penAddGoleira() {
   _penEquipe = _penEquipe || equipe;
   renderPenaltis();
   toast('Observação registrada.', 'success');
+}
+
+/* ── A NOSSA goleira nas cobranças ─────────────────────────────────────
+   A aba só olhava para fora: como o adversário bate e como a goleira
+   DELES cai. Faltava o espelho — para que lado a nossa cai, e por onde
+   ela é vencida. Sem isso, dá para preparar a disputa contra o outro time
+   e não saber nada sobre o próprio lado dela.
+
+   Guarda a coordenada do chute (igual ao batedor) e o lado para onde ela
+   foi. O cruzamento dos dois é o que ensina: cair cedo para o lado certo
+   e ainda assim sofrer no alto é um problema diferente de cair para o
+   lado errado.                                                         */
+let _penNossaLado = 'esq';
+let _penNossaResult = 'defendeu';
+function _penSetNossaLado(l) { _penNossaLado = l; renderPenaltis(); }
+function _penSetNossaResult(r) { _penNossaResult = r; renderPenaltis(); }
+
+function penAddNossa() {
+  const gkId = document.getElementById('pen-nossa-gk')?.value || '';
+  if (!gkId) { toast('Selecione a goleira.', 'error'); return; }
+  if (_penPend.gx == null) { toast('Toque no gol para marcar onde a bola foi.', 'error'); return; }
+  const gk = DB.goleiras.find(g => g.id === gkId);
+  const rec = {
+    id: uid(), type: 'nossa', gkId, goleira: gk ? gk.nome : '—',
+    equipe: (document.getElementById('pen-nossa-equipe')?.value || '').trim(),
+    batedor: (document.getElementById('pen-nossa-batedor')?.value || '').trim(),
+    gx: _penPend.gx, gy: _penPend.gy,
+    lado: _penNossaLado, resultado: _penNossaResult,
+    obs: (document.getElementById('pen-nossa-obs')?.value || '').trim(),
+    seasonId: (typeof _activeSeason === 'function' ? (_activeSeason() || {}).id : '') || '', ts: Date.now()
+  };
+  const list = DB.penaltis; list.push(rec); DB.savePenaltis(list);
+  try { cloudSet('penaltis', rec); } catch (e) {}
+  try { logAudit('Pênaltis', 'Cobrança sofrida por ' + rec.goleira); } catch (e) {}
+  _penPend = { gx: null, gy: null };
+  ['pen-nossa-batedor', 'pen-nossa-obs'].forEach(k => { _penForm[k] = ''; });
+  renderPenaltis();
+  toast('Cobrança registrada.', 'success');
+}
+
+function _penRenderNossa() {
+  const all = DB.penaltis.filter(p => p.type === 'nossa');
+  const gkOpts = DB.goleiras.map(g => `<option value="${g.id}">${_esc(g.nome)}</option>`).join('');
+  const lBtn = (l, lbl) => `<button class="btn btn-sm ${_penNossaLado === l ? 'btn-primary' : 'btn-secondary'}" onclick="_penSetNossaLado('${l}')">${lbl}</button>`;
+  const rBtn = (r, lbl) => `<button class="btn btn-sm ${_penNossaResult === r ? 'btn-primary' : 'btn-secondary'}" onclick="_penSetNossaResult('${r}')">${lbl}</button>`;
+
+  const form = `<div class="card" style="margin-bottom:12px;">
+    <div style="font-size:11px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.6px;margin-bottom:10px;">+ Registrar cobrança sofrida</div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px;">
+      <select class="form-select" id="pen-nossa-gk" aria-label="Goleira">${gkOpts || '<option value="">— cadastre uma goleira —</option>'}</select>
+      <input class="form-input" id="pen-nossa-equipe" placeholder="Equipe adversária" value="${_esc(_pf('pen-nossa-equipe'))}" oninput="_penForm['pen-nossa-equipe']=this.value">
+    </div>
+    <input class="form-input" id="pen-nossa-batedor" placeholder="Batedor (opcional)" style="margin-bottom:8px;" value="${_esc(_pf('pen-nossa-batedor'))}" oninput="_penForm['pen-nossa-batedor']=this.value">
+    <div style="font-size:11px;color:var(--muted);margin-bottom:6px;">Toque no gol onde a bola foi:${
+      _penPend.gx != null
+        ? ` <b style="color:var(--primary-text);">${_penZona5Label(_penPend.gx, _penPend.gy)}</b>`
+        : ''}</div>
+    ${_penGoalSVG([], true)}
+    <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:10px;">
+      <span style="font-size:12px;color:var(--muted);">Ela caiu para:</span>
+      ${lBtn('esq', '◀ Esquerda')}${lBtn('centro', 'Ficou no meio')}${lBtn('dir', 'Direita ▶')}
+    </div>
+    <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:8px;">
+      <span style="font-size:12px;color:var(--muted);">Resultado:</span>
+      ${rBtn('defendeu', '🧤 Defendeu')}${rBtn('gol', '⚽ Gol')}${rBtn('fora', '✖ Fora/trave')}
+    </div>
+    <input class="form-input" id="pen-nossa-obs" placeholder="Observação (opcional)" style="margin-top:8px;" value="${_esc(_pf('pen-nossa-obs'))}" oninput="_penForm['pen-nossa-obs']=this.value">
+    <button class="btn btn-primary" style="width:100%;margin-top:10px;" onclick="penAddNossa()">Registrar</button>
+  </div>`;
+
+  if (!all.length) {
+    return form + `<div class="card"><div class="empty-state"><p>Nenhuma cobrança sofrida registrada ainda.</p>
+      <p style="font-size:12px;color:var(--muted);">Registre as cobranças que ela enfrentou para descobrir o padrão dela: para que lado cai, e por onde é vencida.</p></div></div>`;
+  }
+
+  // Um cartão por goleira.
+  const porGk = {};
+  all.forEach(p => { (porGk[p.gkId || p.goleira] = porGk[p.gkId || p.goleira] || []).push(p); });
+  const cards = Object.keys(porGk).map(k => {
+    const arr = porGk[k];
+    const nome = arr[0].goleira;
+    const def = arr.filter(p => p.resultado === 'defendeu').length;
+    const fora = arr.filter(p => p.resultado === 'fora').length;
+    const tot = arr.length;
+    // Fora/trave não é defesa dela: separado do aproveitamento, porque
+    // somá-lo inflaria o número com mérito do batedor.
+    const comFinalizacao = tot - fora;
+    const aprov = comFinalizacao ? Math.round(def / comFinalizacao * 100) : 0;
+    const lados = { esq: 0, centro: 0, dir: 0 };
+    arr.forEach(p => { if (lados[p.lado] != null) lados[p.lado]++; });
+    const domLado = Object.keys(lados).sort((a, b) => lados[b] - lados[a])[0];
+    const z5 = _penZonas5(arr.filter(p => p.resultado === 'gol'));
+    const barra = (l, lbl) => {
+      const pct = tot ? Math.round(lados[l] / tot * 100) : 0;
+      return `<div style="margin-bottom:6px;"><div style="display:flex;justify-content:space-between;font-size:11px;margin-bottom:2px;"><span>${lbl}</span><span style="color:var(--muted);">${lados[l]} (${pct}%)</span></div>
+        <div style="height:8px;background:var(--bg);border-radius:4px;overflow:hidden;"><div style="height:100%;width:${pct}%;background:${l === domLado ? 'var(--warning)' : 'var(--primary)'};"></div></div></div>`;
+    };
+    return `<div class="card" style="margin-bottom:12px;">
+      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
+        <span style="font-weight:800;font-size:15px;">🧤 ${_esc(nome)}</span>
+        ${_penConfBadge(tot)}
+        <span style="margin-left:auto;font-size:12px;color:var(--muted);">${def}/${comFinalizacao} defendidas${fora ? ` · ${fora} fora/trave` : ''}</span>
+      </div>
+      <div style="display:flex;gap:14px;align-items:center;flex-wrap:wrap;margin-bottom:10px;">
+        <div style="text-align:center;min-width:76px;">
+          <div style="font-size:30px;font-weight:800;color:${aprov >= 30 ? 'var(--success)' : 'var(--text)'};">${aprov}%</div>
+          <div style="font-size:10px;color:var(--muted);">APROVEITAMENTO</div>
+        </div>
+        <div style="flex:1;min-width:170px;">${barra('esq', 'Caiu à esquerda')}${barra('centro', 'Ficou no meio')}${barra('dir', 'Caiu à direita')}</div>
+      </div>
+      ${_penGoalSVG(arr, false)}
+      <div style="font-size:12px;color:var(--muted);margin-top:8px;">
+        ${z5.tot
+          ? `Os gols entram mais em <b style="color:var(--error);">${z5.domRot}</b> (${z5.domN} de ${z5.tot}). ` +
+            `Esse é o canto para treinar — é o mesmo nome que aparece no Heatmap e no Treino de Reação.`
+          : 'Ainda sem gol sofrido registrado nestas cobranças.'}
+      </div>
+      <div style="margin-top:8px;">${arr.slice(-6).reverse().map(p =>
+        `<div style="display:flex;gap:8px;font-size:12px;padding:4px 0;border-bottom:1px solid rgba(255,255,255,.05);">
+          <span style="flex:1;">${_esc(p.batedor || p.equipe || '—')}</span>
+          <span style="color:var(--muted);">${_penZona5Label(p.gx, p.gy)}</span>
+          <span style="color:${p.resultado === 'defendeu' ? 'var(--success)' : p.resultado === 'gol' ? 'var(--error)' : 'var(--muted)'};">${p.resultado}</span>
+          <button class="btn btn-ghost btn-sm" style="padding:0 6px;" onclick="penDel('${_escJs(p.id)}')" aria-label="Remover">×</button>
+        </div>`).join('')}</div>
+    </div>`;
+  }).join('');
+  return form + cards;
 }
 
 function penDel(id) {
@@ -8932,17 +9097,18 @@ function renderPenaltis() {
 
   let body = '';
   if (_penTab === 'batedores') body = _penRenderBatedores();
+  else if (_penTab === 'nossa') body = _penRenderNossa();
   else body = _penRenderGoleira();
 
   el.innerHTML = `
     <div class="card" style="margin-bottom:16px;">
       <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
-        <span class="card-title" style="flex-shrink:0;">🥅 Pênaltis — Adversário</span>
+        <span class="card-title" style="flex-shrink:0;">🥅 Pênaltis</span>
         <select class="form-select" aria-label="Equipe adversária" style="min-width:160px;margin-left:auto;" onchange="_penSetEquipe(this.value)">${eqOpts}</select>
         <button class="btn btn-secondary btn-sm" onclick="gerarFichaPenaltis()"><svg class=ic><use href=#i-printer></use></svg> Ficha (PDF)</button>
       </div>
-      <div style="font-size:12px;color:var(--muted);margin-top:8px;">Prepare a disputa: registre como os adversários batem e como a goleira deles cai. Visão de frente para o gol.</div>
-      <div style="display:flex;gap:6px;margin-top:12px;">${tabBtn('batedores', '👟 Batedores')}${tabBtn('goleira', '🧤 Goleira adversária')}</div>
+      <div style="font-size:12px;color:var(--muted);margin-top:8px;">Prepare a disputa dos dois lados: como os adversários batem, como a goleira deles cai — e como a sua se comporta. Visão de frente para o gol.</div>
+      <div style="display:flex;gap:6px;margin-top:12px;flex-wrap:wrap;">${tabBtn('batedores', '👟 Batedores')}${tabBtn('goleira', '🧤 Goleira adversária')}${tabBtn('nossa', '🛡️ A nossa goleira')}</div>
     </div>
     ${body}`;
 }
@@ -8994,8 +9160,12 @@ function _penRenderBatedores() {
         <select id="pen-bat-pe" class="form-select" aria-label="Pé dominante do batedor" onchange="_penForm['pen-bat-pe']=this.value"><option value="">Pé —</option><option value="D" ${_pf('pen-bat-pe')==='D'?'selected':''}>Destro</option><option value="E" ${_pf('pen-bat-pe')==='E'?'selected':''}>Canhoto</option></select>
         <select id="pen-bat-pais" class="form-select" aria-label="País do batedor" style="grid-column:1/-1;" onchange="_penForm['pen-bat-pais']=this.value"><option value="">País —</option>${Object.keys(_PEN_PAISES).map(pz => `<option value="${pz}" ${_pf('pen-bat-pais')===pz?'selected':''}>${_PEN_PAISES[pz]} ${pz}</option>`).join('')}</select>
       </div>
-      <div style="font-size:11px;color:var(--muted);margin-bottom:6px;">Toque no gol onde ele costuma bater:</div>
-      <div style="max-width:300px;margin:0 auto 8px;">${_penGoalSVG([], true)}</div>
+      <div style="font-size:11px;color:var(--muted);margin-bottom:6px;">Toque no gol onde ele costuma bater:${
+        _penPend.gx != null
+          ? ` <b style="color:var(--primary-text);">${_penZona5Label(_penPend.gx, _penPend.gy)}</b>` +
+            `<span style="opacity:.7;"> · ${_penRowLabel(_penRow(_penPend.gy))} ${_penColLabel(_penCol(_penPend.gx))}</span>`
+          : ''}</div>
+      <div style="max-width:460px;margin:0 auto 8px;">${_penGoalSVG([], true)}</div>
       <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-bottom:8px;">
         <span style="font-size:11px;color:var(--muted);">Resultado:</span>
         ${rBtn('gol', '⚽ Gol')}${rBtn('defendido', '🧤 Defendido')}${rBtn('fora', '❌ Fora')}
@@ -14522,7 +14692,7 @@ if ('serviceWorker' in navigator) {
 }
 
 // Versão do app (bate com o cache do Service Worker). Atualize junto com sw.js.
-const APP_VERSION = 'v189';
+const APP_VERSION = 'v190';
 try {
   const _vEl = document.getElementById('app-version');
   if (_vEl) _vEl.textContent = APP_VERSION;
