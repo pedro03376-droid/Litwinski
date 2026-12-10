@@ -1110,34 +1110,38 @@ function exportarRetrospectivaPDF() {
   if (!_retroDados) return;
   if (typeof window.jspdf === 'undefined') { toast('Biblioteca de PDF não carregou.', 'error'); return; }
   try {
-    const { jsPDF } = window.jspdf;
-    const doc = new jsPDF();
-    const s = _retroDados.D.s;
-    pdfHeader(doc, 'Relatório de Temporada — ' + s.nome);
-    let y = 36;
+    const D = _retroDados.D, s = D.s;
+    // Usa o MESMO sistema dos outros relatórios. A versão anterior montava
+    // o PDF na mão, com o azul padrão da biblioteca de tabelas — ficava com
+    // cara de saída de ferramenta, e destoava de todo o resto do app.
+    const R = _pdfReport('Relatório de Temporada', s.nome +
+      ' · ' + (s.inicio || '—') + ' a ' + (s.fim || 'em aberto'));
+
+    // Abre pelos números que o treinador vai procurar primeiro.
+    R.kpiRow([
+      { label: 'Partidas', value: D.partidas.length },
+      { label: 'Aproveitamento', value: D.aprov == null ? '—' : D.aprov + '%',
+        sub: D.comPlacar ? D.v + 'V ' + D.e + 'E ' + D.d + 'D' : 'sem placar' },
+      { label: 'Gols sofridos', value: D.gols,
+        sub: D.comPlacar ? (D.gols / D.comPlacar).toFixed(2) + ' por jogo' : '' },
+      { label: 'Sem sofrer gol', value: D.cleanSheets,
+        sub: D.comPlacar ? 'de ' + D.comPlacar + ' jogos' : '' },
+    ].filter(k => k.value !== undefined));
+
     _retroDados.secoes.forEach(sc => {
-      if (y > 250) { doc.addPage(); y = 20; }
-      doc.setFontSize(11); doc.setFont(undefined, 'bold'); doc.setTextColor(30, 30, 60);
-      doc.text(sc.t, 14, y); y += 2;
+      // Identificação já está na capa e nos indicadores: repetir seria ruído.
+      if (/^Identifica/i.test(sc.t)) return;
+      R.section(sc.t);
       if (sc.linhas.length) {
-        doc.autoTable({
-          startY: y + 2,
-          head: sc.cols.length ? [sc.cols] : undefined,
-          body: sc.linhas.map(l => l.map(String)),
-          styles: { fontSize: 9, cellPadding: 2 },
-          headStyles: { fillColor: [37, 99, 235] },
-          margin: { left: 14, right: 14 },
-        });
-        y = doc.lastAutoTable.finalY + 6;
-      } else { y += 4; }
-      const nota = sc.lacuna || sc.rodape;
-      if (nota) {
-        doc.setFontSize(8); doc.setFont(undefined, 'normal'); doc.setTextColor(110, 110, 130);
-        const linhas = doc.splitTextToSize(nota, 180);
-        doc.text(linhas, 14, y); y += linhas.length * 4 + 4;
+        R.table({ head: sc.cols.length ? [sc.cols] : undefined,
+                  body: sc.linhas.map(l => l.map(String)) });
+        if (sc.rodape) R.nota(sc.rodape);
+      } else if (sc.lacuna) {
+        R.paragraph(sc.lacuna, R.c.ink2);
       }
     });
-    doc.save('relatorio-temporada-' + (s.nome || '').replace(/[^\w-]+/g, '_') + '.pdf');
+
+    R.finish('relatorio-temporada-' + String(s.nome || '').replace(/[^\w-]+/g, '_') + '.pdf');
     toast('PDF gerado.', 'success');
   } catch (e) { toast('Não foi possível gerar o PDF.', 'error'); }
 }
@@ -6182,21 +6186,9 @@ function _pdfStampBrand(doc, PW, opts) {
 
 function exportarAnalisePDF() {
   if (!window.jspdf) { toast('Biblioteca PDF não carregada','error'); return; }
-  const { jsPDF } = window.jspdf;
-  const doc = new jsPDF({ orientation:'portrait', unit:'mm', format:'a4' });
   const gkId = analiseGkId;
   const gk = gkId ? DB.goleiras.find(g=>g.id===gkId) : null;
 
-  doc.setFillColor(7,7,15); doc.rect(0,0,210,297,'F');
-  doc.setTextColor(238,238,248);
-  doc.setFontSize(18); doc.setFont('helvetica','bold');
-  doc.text('GK Hub — Análise de Desempenho', 15, 20);
-  _pdfStampBrand(doc, 210, { color: [200, 200, 220] });
-  doc.setFontSize(11); doc.setFont('helvetica','normal'); doc.setTextColor(90,90,122);
-  doc.text(gk ? `${gk.nome} · ${gk.equipe||'—'} · ${gk.categoria||'—'}` : '—', 15, 28);
-  doc.text(`Gerado em ${new Date().toLocaleDateString('pt-BR')}`, 15, 34);
-
-  // Render the analise body as text using autoTable
   const scouts = gkId ? DB.scouts.filter(s=>s.goalkeeperId===gkId) : [];
   const sum = k => scouts.reduce((a,s)=>a+(+s[k]||0),0);
   const avgNota = gkId ? avgPerformance(gkId) : null;
@@ -6205,27 +6197,69 @@ function exportarAnalisePDF() {
   const distCertas=sum('dpc')+sum('dmc'); const distTotal=distCertas+sum('dpe')+sum('dme');
   const taxaDef = (totalDef+totalGols)>0 ? totalDef/(totalDef+totalGols) : null;
   const taxaDist = distTotal>0 ? distCertas/distTotal : null;
-  const nP = Math.max(1,[...new Set(scouts.map(s=>s.partidaId).filter(Boolean))].length||scouts.length);
+  const nP = [...new Set(scouts.map(s=>s.partidaId).filter(Boolean))].length || scouts.length;
+  const porJogo = (n) => nP ? (n/nP).toFixed(1) + '/jogo' : '—';
 
-  doc.autoTable({
-    startY: 42,
-    head:[['Métrica','Valor','Avaliação']],
-    body:[
-      ['Nota Geral', avgNota!==null?avgNota.toFixed(1)+'/10':'—', avgNota===null?'—':avgNota>=8.5?'Elite':avgNota>=7?'Excelente':avgNota>=5.5?'Boa':avgNota>=4?'Regular':'Em Desenvolvimento'],
-      ['Taxa de Defesa', taxaDef!==null?(taxaDef*100).toFixed(0)+'%':'—', taxaDef===null?'—':taxaDef>=.85?'Excelente':taxaDef>=.70?'Boa':taxaDef>=.55?'Regular':'A melhorar'],
-      ['Precisão Distribuição', taxaDist!==null?(taxaDist*100).toFixed(0)+'%':'—', taxaDist===null?'—':taxaDist>=.80?'Excelente':taxaDist>=.65?'Boa':'A melhorar'],
-      ['Total Defesas', totalDef.toString(), (totalDef/nP).toFixed(1)+'/jogo'],
-      ['Gols Sofridos', totalGols.toString(), (totalGols/nP).toFixed(1)+'/jogo'],
-      ['Interceptações', sum('int').toString(), (sum('int')/nP).toFixed(1)+'/jogo'],
-      ['Saídas', sum('sai').toString(), (sum('sai')/nP).toFixed(1)+'/jogo'],
-      ['Partidas Analisadas', nP.toString(), scouts.length+' scout(s)'],
-    ],
-    styles:{ textColor:[238,238,248], fillColor:[19,19,36], lineColor:[30,30,58] },
-    headStyles:{ fillColor:[0,212,255], textColor:[0,0,0], fontStyle:'bold' },
-    alternateRowStyles:{ fillColor:[26,26,48] },
-    theme:'grid'
-  });
-  doc.save(`analise_${gk?.nome?.replace(/\s+/g,'_')||'goleira'}_${new Date().toISOString().slice(0,10)}.pdf`);
+  // Mesmo sistema de todos os relatórios: papel branco, acento do clube.
+  const R = _pdfReport('Análise de Desempenho',
+    gk ? [gk.equipe, gk.categoria].filter(Boolean).join(' · ') : '');
+  R.athleteHero(gk, gk ? [gk.equipe, gk.categoria, gk.modalidade === 'beach' ? 'Beach Soccer' : 'Futsal']
+    .filter(Boolean).join(' · ') : '');
+
+  R.kpiRow([
+    { label:'Nota geral', value: avgNota !== null ? avgNota.toFixed(1) : '—',
+      sub: nP ? nP + ' jogo(s)' : 'sem jogo', color: R.acento },
+    { label:'Taxa de defesa', value: taxaDef !== null ? Math.round(taxaDef*100)+'%' : '—',
+      sub: (totalDef+totalGols) ? (totalDef+totalGols)+' finalizações' : 'sem finalização' },
+    { label:'Precisão de saída', value: taxaDist !== null ? Math.round(taxaDist*100)+'%' : '—',
+      sub: distTotal ? distTotal+' tentativas' : 'sem tentativa' },
+  ]);
+
+  // Sem scout, uma tabela de zeros e traços parece resultado. Diz o que falta.
+  if (!scouts.length) {
+    R.section('Sem dados para analisar');
+    R.paragraph('Nenhum scout foi registrado para esta goleira. Os números de uma análise ' +
+      'saem dos lances marcados no Match Center ou no formulário de scout — sem eles não há ' +
+      'o que medir, e um relatório de zeros diria o contrário.', R.c.ink2);
+    R.finish('analise_' + ((gk && gk.nome) || 'goleira').replace(/\s+/g,'_') + '_' + _rptDate() + '.pdf');
+    logReport({ type: 'analise', title: 'Análise de Desempenho — ' + ((gk && gk.nome) || 'goleira'),
+                athlete: gk && gk.nome, athleteId: gk && gk.id });
+    return;
+  }
+
+  const nivel = (v, faixas) => { if (v === null) return '—';
+    for (const [lim, rot] of faixas) if (v >= lim) return rot; return faixas[faixas.length-1][1]; };
+
+  R.section('Indicadores');
+  R.table({ head:[['Métrica','Valor','Leitura']], body:[
+    ['Nota geral', avgNota !== null ? avgNota.toFixed(1)+'/10' : '—',
+      nivel(avgNota, [[8.5,'Elite'],[7,'Excelente'],[5.5,'Boa'],[4,'Regular'],[0,'Em desenvolvimento']])],
+    ['Taxa de defesa', taxaDef !== null ? Math.round(taxaDef*100)+'%' : '—',
+      nivel(taxaDef, [[.85,'Excelente'],[.70,'Boa'],[.55,'Regular'],[0,'A melhorar']])],
+    ['Precisão de distribuição', taxaDist !== null ? Math.round(taxaDist*100)+'%' : '—',
+      nivel(taxaDist, [[.80,'Excelente'],[.65,'Boa'],[0,'A melhorar']])],
+  ]});
+  R.nota('As faixas de leitura são referência de trabalho, não norma de federação.');
+
+  R.section('Volume');
+  R.table({ head:[['Item','Total','Por jogo']], body:[
+    ['Defesas', totalDef, porJogo(totalDef)],
+    ['Gols sofridos', totalGols, porJogo(totalGols)],
+    ['Interceptações', sum('int'), porJogo(sum('int'))],
+    ['Saídas do gol', sum('sai'), porJogo(sum('sai'))],
+    ['Distribuições certas', distCertas, porJogo(distCertas)],
+  ]});
+  R.nota(nP + ' partida(s) analisada(s), a partir de ' + scouts.length + ' scout(s).');
+
+  R.section('Defesas por zona da baliza');
+  const zonas = [['Alta esquerda', sum('dae')], ['Central', sum('dc')], ['Alta direita', sum('dad')],
+                 ['Baixa esquerda', sum('dbe')], ['Baixa direita', sum('dbd')], ['1x1', sum('d1x1')]];
+  R.table({ head:[['Zona','Defesas','% do total']],
+    body: zonas.map(([k,n]) => [k, n, totalDef ? Math.round(n/totalDef*100)+'%' : '—'])
+      .sort((a,b) => b[1]-a[1]) });
+  R.nota('Total de defesas: ' + totalDef + '.');
+
+  R.finish('analise_' + ((gk && gk.nome) || 'goleira').replace(/\s+/g,'_') + '_' + _rptDate() + '.pdf');
   logReport({ type: 'analise', title: 'Análise de Desempenho — ' + (gk?.nome || 'goleira'), athlete: gk?.nome, athleteId: gk?.id });
   toast('PDF exportado!','success');
 }
@@ -6876,174 +6910,295 @@ function pdfHeader(doc, title) {
 // Mesma linguagem do relatório do Match Center: fundo escuro, barra de
 // acento nas seções, tabelas em cards, rodapé com nº de página em todas.
 // ═══════════════════════════════════════════════════════════
+/* ═══════════════════════════════════════════════════════════════════════
+   SISTEMA DE RELATÓRIOS
+
+   Estes documentos são IMPRESSOS e entregues à comissão. Isso decide quase
+   tudo: papel branco, tinta escura, régua fina. O tema escuro anterior era
+   pensado para tela — no papel gastava toner e o cinza do fundo comia a
+   legibilidade do texto pequeno.
+
+   A identidade é do CLUBE, não da ferramenta. O nome do clube abre o
+   documento, a cor dele é o único acento, e o GK Hub assina pequeno no
+   rodapé — como gráfica assina livro.
+
+   Hierarquia por tipografia, não por caixa colorida: tamanho, peso e
+   espacejamento fazem o trabalho que cartões coloridos faziam mal. Fundo
+   chapado só onde ele informa (nunca como enfeite), e número sempre
+   alinhado à direita, para a coluna ser lida de cima a baixo.
+   ═══════════════════════════════════════════════════════════════════════ */
+
 const _RPT = {
-  bg:[8,12,22], panel:[14,20,42], panel2:[12,17,36], line:[30,45,80],
-  blue:[59,130,246], blueLt:[147,197,253], txt:[210,218,232], mut:[120,134,156],
-  head:[20,35,72], green:[52,211,153], red:[239,68,68], amber:[245,158,11], cyan:[56,189,248],
+  // Papel e tinta
+  bg:[255,255,255], paper:[255,255,255],
+  ink:[26,26,28], txt:[26,26,28], ink2:[92,96,104], mut:[128,132,140],
+  rule:[214,217,223], ruleHard:[38,40,46], zebra:[247,248,250],
+  panel:[250,250,252], panel2:[247,248,250], head:[255,255,255], line:[214,217,223],
+  // Acento (substituído pela cor do clube quando houver)
+  blue:[22,48,98], blueLt:[22,48,98],
+  // Cores semânticas: só para DADO, nunca para decoração
+  green:[20,110,74], red:[168,32,38], amber:[150,100,8], cyan:[20,88,120],
 };
+
+// Cor do clube → acento do documento. Sem cor definida, um azul-marinho
+// sóbrio: neutro o bastante para não brigar com escudo nenhum.
+function _rptAcento(clb) {
+  const hex = String((clb && clb.cor1) || '').trim();
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex);
+  if (!m) return [22, 48, 98];
+  const n = parseInt(m[1], 16);
+  const rgb = [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  // Cor clara demais vira ilegível como texto; escurece até dar contraste.
+  const lum = (0.2126*rgb[0] + 0.7152*rgb[1] + 0.0722*rgb[2]) / 255;
+  if (lum > 0.55) return rgb.map(v => Math.round(v * (0.45 / lum)));
+  return rgb;
+}
+
 function _pdfReport(title, subtitle) {
   const { jsPDF } = window.jspdf;
   const doc = new jsPDF({ orientation:'portrait', unit:'mm', format:'a4' });
-  const W=210, H=297, M=14, HDR=24, FTR=12;
+  const W=210, H=297, M=18, FTR=14;          // margem maior: documento respira
   const sF=c=>doc.setFillColor(c[0],c[1],c[2]);
   const sT=c=>doc.setTextColor(c[0],c[1],c[2]);
   const sD=c=>doc.setDrawColor(c[0],c[1],c[2]);
   const clb=(()=>{ try { return JSON.parse(localStorage.getItem('gkhub_club_settings')||'{}'); } catch(e){ return {}; } })();
   const logo=(typeof _clubLogo==='function')?_clubLogo():'';
-  const paintBg=()=>{ sF(_RPT.bg); doc.rect(0,0,W,H,'F'); };
-  const paintHeader=()=>{
-    sF([14,22,46]); doc.rect(0,0,W,HDR,'F');
-    sF(_RPT.blue); doc.rect(0,0,W,1.5,'F');
-    if (logo){ try{ doc.addImage(logo,'JPEG',M,6,11,11);}catch(e){} }
-    const tx=logo?M+15:M;
-    doc.setFont('helvetica','bold'); doc.setFontSize(12); sT([248,250,252]);
-    doc.text(String(clb.display||clb.nome||'GK Hub').slice(0,28), tx, 11);
-    doc.setFont('helvetica','normal'); doc.setFontSize(7); sT(_RPT.mut);
-    doc.text(String(subtitle || [clb.cidade,clb.estado].filter(Boolean).join(' / ') || 'Plataforma de Análise de Goleiros(as)').slice(0,40), tx, 16);
-    doc.setFont('helvetica','bold'); doc.setFontSize(9); sT(_RPT.blueLt);
-    doc.text(String(title).slice(0,46), W-M, 11, {align:'right'});
-    doc.setFont('helvetica','normal'); doc.setFontSize(6.5); sT(_RPT.mut);
-    doc.text('Gerado em '+new Date().toLocaleString('pt-BR'), W-M, 16, {align:'right'});
-    sF([30,50,100]); doc.rect(0,HDR,W,0.4,'F');
+  const AC = _rptAcento(clb);
+  _RPT.blue = AC; _RPT.blueLt = AC;           // relatórios antigos herdam o acento
+  const clube = String(clb.display || clb.nome || 'GK Hub');
+  const local = [clb.cidade, clb.estado].filter(Boolean).join(' / ');
+
+  // Maiúscula espaçada: o recurso que dá ar de documento sem pedir cor.
+  const rotulo = (txt, x, y, size, cor, align) => {
+    doc.setFont('helvetica','bold'); doc.setFontSize(size||7.5); sT(cor||_RPT.ink2);
+    doc.setCharSpace(0.7);
+    doc.text(String(txt).toUpperCase(), x, y, align ? {align} : undefined);
+    doc.setCharSpace(0);
   };
-  paintBg(); paintHeader();
-  let _y = HDR+8;
+
+  // Capa: o clube abre o documento. Uma régua de acento no topo e uma
+  // hairline fechando o bloco — nada mais.
+  const capa = () => {
+    sF(AC); doc.rect(0, 0, W, 2.2, 'F');
+    let y = 26;
+    if (logo) { try { doc.addImage(logo,'JPEG', W-M-16, y-11, 16, 16, undefined, 'FAST'); } catch(e){} }
+    doc.setFont('helvetica','bold'); doc.setFontSize(19); sT(_RPT.ink);
+    doc.text(clube.slice(0,34), M, y);
+    if (local) { doc.setFont('helvetica','normal'); doc.setFontSize(8); sT(_RPT.mut);
+      doc.text(local.slice(0,40), M, y+5.5); }
+    y += local ? 14 : 11;
+    rotulo(String(title).slice(0,52), M, y, 10, AC);
+    if (subtitle) { doc.setFont('helvetica','normal'); doc.setFontSize(9.5); sT(_RPT.ink2);
+      doc.text(String(subtitle).slice(0,64), M, y+6); y += 6; }
+    y += 5;
+    doc.setFont('helvetica','normal'); doc.setFontSize(7); sT(_RPT.mut);
+    doc.text('Emitido em ' + new Date().toLocaleDateString('pt-BR'), W-M, y, {align:'right'});
+    sD(_RPT.rule); doc.setLineWidth(0.25); doc.line(M, y+2.5, W-M, y+2.5);
+    return y + 11;
+  };
+  // Cabeçalho corrido das páginas seguintes: discreto, só para orientar
+  // quem folheia o documento impresso.
+  const corrido = () => {
+    sF(AC); doc.rect(0, 0, W, 1.2, 'F');
+    doc.setFont('helvetica','normal'); doc.setFontSize(6.5); sT(_RPT.mut);
+    doc.text(clube.slice(0,36), M, 9);
+    doc.text(String(title).slice(0,46), W-M, 9, {align:'right'});
+    sD(_RPT.rule); doc.setLineWidth(0.2); doc.line(M, 11.5, W-M, 11.5);
+    return 19;
+  };
+
+  let _y = capa();
   return {
-    doc, W, H, M, sF, sT, sD, c:_RPT,
+    doc, W, H, M, sF, sT, sD, c:_RPT, acento:AC,
     get y(){ return _y; }, set y(v){ _y=v; },
-    ensure(need){ if (_y+need > H-FTR-4){ doc.addPage(); paintBg(); paintHeader(); _y=HDR+8; } return _y; },
-    section(lbl, color){ const col=color||_RPT.blue; this.ensure(12); sF(col); doc.rect(M,_y-3.5,3,5,'F');
-      doc.setFont('helvetica','bold'); doc.setFontSize(10.5); sT(col); doc.text(lbl, M+6, _y); _y+=7; return _y; },
+    ensure(need){ if (_y+need > H-FTR-4){ doc.addPage(); _y=corrido(); } return _y; },
+
+    // Seção: etiqueta espaçada + régua de acento. Sem caixa.
+    section(lbl, color){
+      const col = color || AC;
+      this.ensure(14);
+      _y += 3;
+      rotulo(lbl, M, _y, 8.5, col);
+      sD(col); doc.setLineWidth(0.5); doc.line(M, _y+1.8, W-M, _y+1.8);
+      _y += 7.5;
+      return _y;
+    },
+
     table(opts){
       opts = opts || {};
+      // Número alinha à direita sozinho: coluna de dado se lê na vertical,
+      // e desalinhada obriga o olho a procurar a vírgula em cada linha.
+      const corpo = opts.body || [];
+      const nCols = (opts.head && opts.head[0] ? opts.head[0].length : (corpo[0] ? corpo[0].length : 0));
+      const colStyles = Object.assign({}, opts.columnStyles);
+      for (let i = 1; i < nCols; i++) {
+        const numerica = corpo.length && corpo.every(l => {
+          const v = String(l[i] == null ? '' : (l[i].content != null ? l[i].content : l[i])).trim();
+          return v === '' || v === '—' || /^[+-]?[\d.,]+\s*%?$/.test(v) || /^\d+\s*\(/.test(v);
+        });
+        if (numerica && !colStyles[i]) colStyles[i] = { halign: 'right' };
+      }
+      // O cabeçalho tem de seguir a coluna. No autoTable o headStyles vence
+      // o columnStyles, então o título ficava à esquerda sobre números à
+      // direita — e uma tabela com cabeçalho desalinhado do próprio dado
+      // denuncia desleixo antes de qualquer outra coisa.
+      const alinharCabecalho = (d) => {
+        if (d.section === 'head' && colStyles[d.column.index] &&
+            colStyles[d.column.index].halign) {
+          d.cell.styles.halign = colStyles[d.column.index].halign;
+        }
+      };
+      const zebra = corpo.length > 8;
       const base = {
-        startY:_y, margin:{left:M,right:M,top:HDR+4,bottom:FTR+2}, theme:'grid',
-        styles:{ fontSize:8.5, cellPadding:2.4, lineColor:_RPT.line, lineWidth:0.1, textColor:_RPT.txt, fillColor:_RPT.panel },
-        headStyles:{ fillColor:_RPT.head, textColor:_RPT.blueLt, fontStyle:'bold', lineColor:_RPT.line },
-        alternateRowStyles:{ fillColor:_RPT.panel2 },
-        willDrawPage:d=>{ if (d.pageNumber>1){ paintBg(); paintHeader(); } },
+        startY:_y, margin:{left:M,right:M,top:19,bottom:FTR+3}, theme:'plain',
+        styles:{ fontSize:8.5, cellPadding:{top:2.1,bottom:2.1,left:2,right:2},
+                 textColor:_RPT.ink, lineColor:_RPT.rule, lineWidth:0 },
+        headStyles:{ fillColor:false, textColor:_RPT.ink2, fontStyle:'bold', fontSize:7,
+                     cellPadding:{top:1,bottom:2.6,left:2,right:2},
+                     lineWidth:{bottom:0.4}, lineColor:_RPT.ruleHard },
+        bodyStyles:{ lineWidth:{bottom:0.1}, lineColor:_RPT.rule },
+        alternateRowStyles: zebra ? { fillColor:_RPT.zebra } : {},
+        columnStyles: colStyles,
+        didParseCell: alinharCabecalho,
+        willDrawPage:d=>{ if (d.pageNumber>1 && d.cursor && d.cursor.y < 15){ corrido(); } },
       };
       const merged = Object.assign({}, base, opts);
-      // merge profundo dos blocos de estilo (opts não pode apagar o tema escuro)
       merged.styles = Object.assign({}, base.styles, opts.styles);
       merged.headStyles = Object.assign({}, base.headStyles, opts.headStyles);
+      merged.bodyStyles = Object.assign({}, base.bodyStyles, opts.bodyStyles);
       merged.alternateRowStyles = Object.assign({}, base.alternateRowStyles, opts.alternateRowStyles);
+      merged.columnStyles = colStyles;
+      // Quem chamou pode querer o próprio didParseCell: os dois rodam.
+      if (opts.didParseCell) {
+        merged.didParseCell = (d) => { alinharCabecalho(d); opts.didParseCell(d); };
+      }
       doc.autoTable(merged);
-      _y = doc.lastAutoTable.finalY + 9;
+      _y = doc.lastAutoTable.finalY + 8;
       return _y;
     },
-    // Painel escuro com título claro — moldura intencional p/ gráficos (canvas)
 
-    // Faixa de destaque com foto da atleta.
-    athleteHero(gk, sub){
-      const h = 24, w = W - 2*M;
-      this.ensure(h + 8);
-      const py = _y;
-      sF(_RPT.panel); doc.rect(M, py, w, h, 'F');
-      sF(_RPT.blue); doc.rect(M, py, 1.8, h, 'F');
-      let tx = M + 7;
-      if (gk && gk.foto) { try { doc.addImage(gk.foto, 'JPEG', M+6, py+3, 18, 18, undefined, 'FAST'); tx = M + 29; } catch(e){} }
-      doc.setFont('helvetica','bold'); doc.setFontSize(14); sT([248,250,252]);
-      doc.text(String((gk && gk.nome) || '').slice(0,34), tx, py+11);
-      if (sub) { doc.setFont('helvetica','normal'); doc.setFontSize(8); sT(_RPT.mut);
-        doc.text(String(sub).slice(0,70), tx, py+17); }
-      _y = py + h + 7;
+    // Legenda de tabela: de onde o número saiu. Pequena, cinza, logo abaixo.
+    nota(txt){
+      if (!txt) return _y;
+      doc.setFont('helvetica','italic'); doc.setFontSize(7); sT(_RPT.mut);
+      const l = doc.splitTextToSize(String(txt), W-2*M);
+      this.ensure(l.length*3.4 + 3);
+      _y -= 4;
+      doc.text(l, M, _y);
+      doc.setFont('helvetica','normal');
+      _y += l.length*3.4 + 6;
       return _y;
     },
-    // Linha de cartões de indicador. items: {label, value, sub, color}
+
+    athleteHero(gk, sub){
+      // Sem atleta não há faixa: uma régua de acento ao lado de espaço
+      // vazio parece defeito de impressão, não desenho.
+      if (!gk || !gk.nome) return _y;
+      this.ensure(26);
+      const py = _y;
+      sF(AC); doc.rect(M, py, 1.6, 17, 'F');
+      let tx = M + 6;
+      if (gk && gk.foto) { try { doc.addImage(gk.foto, 'JPEG', M+6, py, 17, 17, undefined, 'FAST'); tx = M + 28; } catch(e){} }
+      doc.setFont('helvetica','bold'); doc.setFontSize(15); sT(_RPT.ink);
+      doc.text(String((gk && gk.nome) || '').slice(0,34), tx, py+8);
+      if (sub) { doc.setFont('helvetica','normal'); doc.setFontSize(8); sT(_RPT.ink2);
+        doc.text(String(sub).slice(0,72), tx, py+14); }
+      _y = py + 24;
+      return _y;
+    },
+
+    // Indicadores: numeral grande, etiqueta pequena, separados por hairline.
+    // Sem cartão colorido — a cor fica reservada para o que ela significa.
     kpiRow(items){
       const list = (items||[]).filter(Boolean); const n = list.length;
       if (!n) return _y;
-      const gap = 4, w = (W - 2*M - gap*(n-1)) / n, h = 27;
-      this.ensure(h + 7);
+      const w = (W - 2*M) / n, h = 22;
+      this.ensure(h + 6);
       const py = _y;
+      sD(_RPT.rule); doc.setLineWidth(0.2);
+      doc.line(M, py, W-M, py);
       list.forEach((it, i) => {
-        const x = M + i*(w+gap), col = it.color || _RPT.blue;
-        sF(_RPT.panel); doc.rect(x, py, w, h, 'F');
-        sF(col); doc.rect(x, py, w, 2, 'F');
-        doc.setFont('helvetica','bold'); doc.setFontSize(5.6); sT(_RPT.mut);
-        doc.text(String(it.label).toUpperCase().slice(0,22), x+3, py+7.5);
-        doc.setFont('helvetica','bold'); doc.setFontSize(15); sT(col);
-        doc.text(String(it.value), x+w/2, py+18.5, { align:'center' });
-        if (it.sub) { doc.setFont('helvetica','normal'); doc.setFontSize(5.4); sT(_RPT.mut);
-          doc.text(String(it.sub).slice(0,26), x+w/2, py+24, { align:'center' }); }
+        const x = M + i*w;
+        if (i) { sD(_RPT.rule); doc.setLineWidth(0.2); doc.line(x, py+2, x, py+h-2); }
+        rotulo(String(it.label).slice(0,24), x+3, py+6, 5.8, _RPT.mut);
+        doc.setFont('helvetica','bold'); doc.setFontSize(16); sT(it.color || _RPT.ink);
+        doc.text(String(it.value), x+3, py+15);
+        if (it.sub) { doc.setFont('helvetica','normal'); doc.setFontSize(6); sT(_RPT.mut);
+          doc.text(String(it.sub).slice(0,30), x+3, py+19.5); }
       });
-      _y = py + h + 7;
+      doc.line(M, py+h, W-M, py+h);
+      _y = py + h + 8;
       return _y;
     },
-    // Bloco de texto corrido (parecer, resumo). Quebra entre páginas.
+
+    // Texto corrido: sem caixa. Uma régua de acento à esquerda marca que é
+    // parecer, não dado.
     paragraph(text, color){
-      const w = W - 2*M;
-      doc.setFont('helvetica','normal'); doc.setFontSize(8.5);
-      const lines = doc.splitTextToSize(String(text||''), w - 8);
-      const h = lines.length * 4.3 + 8;
-      this.ensure(h + 5);
-      sF(_RPT.panel2); doc.rect(M, _y, w, h, 'F');
-      sD(_RPT.line); doc.setLineWidth(0.2); doc.rect(M, _y, w, h, 'S');
-      doc.setFont('helvetica','normal'); doc.setFontSize(8.5); sT(color || _RPT.txt);
-      doc.text(lines, M+4, _y+6);
-      _y += h + 6;
+      const w = W - 2*M - 6;
+      doc.setFont('helvetica','normal'); doc.setFontSize(9);
+      const lines = doc.splitTextToSize(String(text||''), w);
+      const h = lines.length * 4.4;
+      this.ensure(h + 8);
+      sF(AC); doc.rect(M, _y-3.2, 1.2, h+1.5, 'F');
+      sT(color || _RPT.ink);
+      doc.text(lines, M+6, _y);
+      _y += h + 7;
       return _y;
     },
-    // Lista de marcadores — para o resumo executivo.
+
     bullets(items, color){
-      const w = W - 2*M; const col = color || _RPT.blueLt;
+      const w = W - 2*M - 7; const col = color || AC;
       (items||[]).filter(Boolean).forEach(t => {
-        doc.setFont('helvetica','normal'); doc.setFontSize(8.5);
-        const lines = doc.splitTextToSize(String(t), w - 12);
-        this.ensure(lines.length * 4.3 + 3);
-        sF(col); doc.circle(M+2.5, _y-1.2, 1.1, 'F');
-        sT(_RPT.txt); doc.text(lines, M+7, _y);
-        _y += lines.length * 4.3 + 2.5;
+        doc.setFont('helvetica','normal'); doc.setFontSize(9);
+        const lines = doc.splitTextToSize(String(t), w);
+        this.ensure(lines.length * 4.4 + 2);
+        sF(col); doc.rect(M+0.5, _y-1.9, 1.8, 1.8, 'F');
+        sT(_RPT.ink); doc.text(lines, M+6, _y);
+        _y += lines.length * 4.4 + 2.2;
       });
       _y += 4;
       return _y;
     },
-    // Painel de gráfico ocupando a largura toda. A altura sai da proporção
-    // do canvas, então nunca distorce.
+
     chartFull(label, color, cv, maxH){
       if (!cv) return _y;
       const w = W - 2*M;
-      const h = Math.min(maxH || 999, Math.round((w-4) * (cv.height/cv.width)));
-      this.ensure(h + 12);
+      const h = Math.min(maxH || 999, Math.round(w * (cv.height/cv.width)));
+      this.ensure(h + 11);
       const py = _y;
-      sF(_RPT.panel2); doc.rect(M, py, w, h+9, 'F');
-      sD(_RPT.line); doc.setLineWidth(0.2); doc.rect(M, py, w, h+9, 'S');
-      doc.setFont('helvetica','bold'); doc.setFontSize(7.5); sT(color||_RPT.cyan);
-      doc.text(label, M+3, py+5);
-      try { doc.addImage(cv.toDataURL('image/png'), 'PNG', M+2, py+7, w-4, h, undefined, 'FAST'); } catch(e){}
-      _y = py + h + 9 + 6;
+      rotulo(label, M, py+3, 7, color || _RPT.ink2);
+      sD(_RPT.rule); doc.setLineWidth(0.2); doc.line(M, py+5, W-M, py+5);
+      try { doc.addImage(cv.toDataURL('image/png'), 'PNG', M, py+8, w, h, undefined, 'FAST'); } catch(e){}
+      _y = py + h + 14;
       return _y;
     },
-    // Dois gráficos lado a lado (cada item: {label, color, cv}).
+
     chartPair(a, b){
-      const colW = (W - 2*M - 6) / 2;
-      const hOf = cv => cv ? Math.round((colW-4) * (cv.height/cv.width)) : 0;
+      const colW = (W - 2*M - 8) / 2;
+      const hOf = cv => cv ? Math.round(colW * (cv.height/cv.width)) : 0;
       const h = Math.max(hOf(a && a.cv), hOf(b && b.cv));
       if (!h) return _y;
-      this.ensure(h + 14);
-      const py = _y, x2 = M + colW + 6;
+      this.ensure(h + 13);
+      const py = _y, x2 = M + colW + 8;
       [[M, a], [x2, b]].forEach(([x, it]) => {
         if (!it || !it.cv) return;
-        sF(_RPT.panel2); doc.rect(x, py, colW, h+9, 'F');
-        sD(_RPT.line); doc.setLineWidth(0.2); doc.rect(x, py, colW, h+9, 'S');
-        doc.setFont('helvetica','bold'); doc.setFontSize(7.5); sT(it.color || _RPT.cyan);
-        doc.text(it.label, x+3, py+5);
-        try { doc.addImage(it.cv.toDataURL('image/png'), 'PNG', x+2, py+7, colW-4, hOf(it.cv), undefined, 'FAST'); } catch(e){}
+        rotulo(it.label, x, py+3, 6.5, it.color || _RPT.ink2);
+        sD(_RPT.rule); doc.setLineWidth(0.2); doc.line(x, py+5, x+colW, py+5);
+        try { doc.addImage(it.cv.toDataURL('image/png'), 'PNG', x, py+8, colW, hOf(it.cv), undefined, 'FAST'); } catch(e){}
       });
-      _y = py + h + 9 + 6;
+      _y = py + h + 14;
       return _y;
     },
+
     finish(filename){
       const pages=doc.internal.getNumberOfPages();
       for(let pi=1;pi<=pages;pi++){
         doc.setPage(pi);
-        sF([10,15,32]); doc.rect(0,H-FTR,W,FTR,'F');
-        sD([30,50,100]); doc.setLineWidth(0.3); doc.line(0,H-FTR,W,H-FTR);
-        doc.setFont('helvetica','normal'); doc.setFontSize(6); sT(_RPT.mut);
-        doc.text('GK Hub — Plataforma de Análise de Goleiros(as)', M, H-4);
-        doc.text(new Date().toLocaleDateString('pt-BR'), W/2, H-4, {align:'center'});
-        doc.text(pi+' / '+pages, W-M, H-4, {align:'right'});
+        sD(_RPT.rule); doc.setLineWidth(0.2); doc.line(M, H-FTR+3, W-M, H-FTR+3);
+        doc.setFont('helvetica','normal'); doc.setFontSize(6.5); sT(_RPT.mut);
+        doc.text(clube.slice(0,40), M, H-FTR+7.5);
+        doc.text(String(pi)+' / '+pages, W/2, H-FTR+7.5, {align:'center'});
+        doc.text('GK Hub', W-M, H-FTR+7.5, {align:'right'});
       }
       doc.save(filename);
     }
@@ -9514,16 +9669,25 @@ function gerarFichaPenaltis() {
   const clube = (typeof _clubName === 'function') ? _clubName() : (localStorage.getItem('gkhub_club_name') || 'GK Hub');
   const escudo = (typeof _clubLogo === 'function') ? _clubLogo() : '';
   let page = 0;
+  // Mesma abertura dos relatórios: régua de acento, clube na frente, tipo
+  // do documento em maiúscula espaçada. A ficha vai para a quadra e os
+  // relatórios para a mesa, mas saem do mesmo clube — e devem parecer.
+  const _clbCfg = (() => { try { return JSON.parse(localStorage.getItem('gkhub_club_settings') || '{}'); } catch (e) { return {}; } })();
+  const _acc = (typeof _rptAcento === 'function') ? _rptAcento(_clbCfg) : [22, 48, 98];
   const header = () => {
     page++;
-    doc.setFillColor(13, 44, 64); doc.rect(0, 0, PW, 22, 'F');
-    doc.setTextColor(255); doc.setFont(undefined, 'bold'); doc.setFontSize(15);
-    doc.text('FICHA DE PÊNALTIS', M, 11);
-    doc.setFont(undefined, 'normal'); doc.setFontSize(10);
-    doc.text((equipe || 'Todas as equipes') + '  ·  ' + new Date().toLocaleDateString('pt-BR'), M, 17.5);
-    if (escudo) { try { doc.addImage(escudo, 'JPEG', PW - M - 15, 3.5, 15, 15); } catch (e) {} }
-    doc.setFontSize(9); doc.setTextColor(210);
-    doc.text(clube, PW - M - (escudo ? 18 : 0), 12, { align: 'right' });
+    doc.setFillColor(_acc[0], _acc[1], _acc[2]); doc.rect(0, 0, PW, 2.2, 'F');
+    if (escudo) { try { doc.addImage(escudo, 'JPEG', PW - M - 14, 8, 14, 14); } catch (e) {} }
+    doc.setTextColor(26, 26, 28); doc.setFont('helvetica', 'bold'); doc.setFontSize(15);
+    doc.text(String(clube).slice(0, 34), M, 16);
+    doc.setTextColor(_acc[0], _acc[1], _acc[2]);
+    doc.setFont('helvetica', 'bold'); doc.setFontSize(8.5); doc.setCharSpace(0.7);
+    doc.text('FICHA DE PÊNALTIS', M, 22.5);
+    doc.setCharSpace(0);
+    doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(128, 132, 140);
+    doc.text((equipe || 'Todas as equipes') + '  ·  ' + new Date().toLocaleDateString('pt-BR'), M, 27.5);
+    doc.setDrawColor(214, 217, 223); doc.setLineWidth(0.25);
+    doc.line(M, 30.5, PW - M, 30.5);
   };
 
   // Desenha um mini-gol com os pontos de colocação (0..1).
@@ -9559,10 +9723,11 @@ function gerarFichaPenaltis() {
   };
 
   const cardW = (PW - 2 * M - 6) / 2, cardH = 46;
-  let col = 0, y = 30;
+  // 36, não 30: o cabeçalho novo termina na régua dos 30,5 mm.
+  let col = 0, y = 36;
   header();
   const card = (j) => {
-    if (y + cardH > PH - 12) { doc.addPage(); y = 30; col = 0; header(); }
+    if (y + cardH > PH - 12) { doc.addPage(); y = 36; col = 0; header(); }
     const x = M + col * (cardW + 6);
     doc.setDrawColor(180); doc.setLineWidth(0.4); doc.setFillColor(255);
     doc.roundedRect(x, y, cardW, cardH, 2, 2, 'S');
@@ -13329,40 +13494,60 @@ async function tpExportPdf() {
   if (!window.jspdf) { toast('Biblioteca PDF não carregada', 'error'); return; }
   const dash = _tpDashCache || {};
   const sessions = _tpSessionsCache || [];
-  const { jsPDF } = window.jspdf;
-  const doc = new jsPDF();
-  pdfHeader(doc, 'Relatório de Treinos');
   const num = (v) => (v == null ? '—' : v);
-  doc.autoTable({
-    startY: 52,
-    head: [['Indicador', 'Valor']],
-    body: [
-      ['Sessões totais', num(dash.totalSessions)],
-      ['Sessões concluídas', num(dash.finishedSessions)],
-      ['Presença média', dash.attendanceRate != null ? dash.attendanceRate + '%' : '—'],
-      ['Avaliação média', num(dash.avgEvaluation)],
-      ['PSE média', num(dash.avgRpe)],
-      ['Carga semanal', num(dash.weeklyWorkload)],
-      ['Próximo treino', dash.nextSession ? ((dash.nextSession.title || 'Treino') + ' · ' + (dash.nextSession.date ? formatDate(dash.nextSession.date) : '—')) : '—'],
-    ],
-    headStyles: { fillColor: [30, 30, 53], textColor: [0, 212, 255] }, styles: { fontSize: 9 },
-  });
+
+  const R = _pdfReport('Relatório de Treinos');
+  R.kpiRow([
+    { label:'Sessões', value: num(dash.totalSessions),
+      sub: dash.finishedSessions != null ? dash.finishedSessions + ' concluída(s)' : '' },
+    { label:'Presença', value: dash.attendanceRate != null ? dash.attendanceRate + '%' : '—',
+      sub: dash.attendanceRate == null ? 'não registrada' : '' },
+    { label:'PSE média', value: num(dash.avgRpe), sub: dash.avgRpe == null ? 'não coletada' : 'de 0 a 10' },
+    { label:'Carga semanal', value: num(dash.weeklyWorkload), sub: 'unidades arbitrárias' },
+  ]);
+
+  R.section('Indicadores');
+  R.table({ head:[['Indicador','Valor']], body:[
+    ['Sessões totais', num(dash.totalSessions)],
+    ['Sessões concluídas', num(dash.finishedSessions)],
+    ['Presença média', dash.attendanceRate != null ? dash.attendanceRate + '%' : '—'],
+    ['Avaliação média', num(dash.avgEvaluation)],
+    ['PSE média', num(dash.avgRpe)],
+    ['Carga semanal', num(dash.weeklyWorkload)],
+    ['Próximo treino', dash.nextSession
+      ? ((dash.nextSession.title || 'Treino') + ' · ' + (dash.nextSession.date ? formatDate(dash.nextSession.date) : '—'))
+      : '—'],
+  ]});
+  R.nota('Carga em unidades arbitrárias: duração × PSE. Indicador em "—" significa que o dado não foi registrado, não que vale zero.');
+
   if (sessions.length) {
-    doc.text('Sessões', 14, doc.lastAutoTable.finalY + 12);
-    const rows = [...sessions].sort((a, b) => String(b.date || '').localeCompare(String(a.date || ''))).slice(0, 30).map(s => [
-      s.date ? formatDate(s.date) : '—',
-      s.title || 'Treino',
-      s.location || '—',
-      s.durationMinutes ? s.durationMinutes + ' min' : '—',
-      TP_STATUS_LABEL[s.status || 'scheduled'] || s.status || '—',
-    ]);
-    doc.autoTable({ startY: doc.lastAutoTable.finalY + 16, head: [['Data', 'Título', 'Local', 'Duração', 'Status']], body: rows, headStyles: { fillColor: [30, 30, 53], textColor: [0, 212, 255] }, styles: { fontSize: 8 } });
+    R.section('Sessões');
+    const rows = [...sessions].sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')))
+      .slice(0, 30).map(s => [
+        s.date ? formatDate(s.date) : '—',
+        s.title || 'Treino',
+        s.location || '—',
+        s.durationMinutes ? s.durationMinutes + ' min' : '—',
+        TP_STATUS_LABEL[s.status || 'scheduled'] || s.status || '—',
+      ]);
+    R.table({ head:[['Data','Título','Local','Duração','Status']], body: rows });
+    R.nota(sessions.length > 30
+      ? 'Mostrando as 30 sessões mais recentes de ' + sessions.length + '.'
+      : sessions.length + ' sessão(ões) no período.');
+  } else {
+    R.section('Sessões');
+    R.paragraph('Nenhuma sessão de treino registrada.', R.c.ink2);
   }
+
   const insights = tpBuildInsights(dash, sessions);
-  doc.text('Insights', 14, doc.lastAutoTable.finalY + 12);
-  doc.autoTable({ startY: doc.lastAutoTable.finalY + 16, head: [['Observação']], body: insights.map(i => [i.text]), headStyles: { fillColor: [30, 30, 53], textColor: [0, 212, 255] }, styles: { fontSize: 9 } });
-  doc.save('gkhub_treinos_' + new Date().toISOString().slice(0, 10) + '.pdf');
-  logReport({ type: 'treinos', title: 'Relatório de Treinos' });
+  if (insights.length) {
+    R.section('Leitura do período');
+    R.bullets(insights.map(i => i.text));
+    R.nota('Observações geradas por regras sobre os números acima — são ponto de partida para a conversa, não diagnóstico.');
+  }
+
+  R.finish('relatorio-treinos-' + _rptDate() + '.pdf');
+
   toast('PDF gerado!', 'success');
 }
 
@@ -15242,7 +15427,7 @@ if ('serviceWorker' in navigator) {
 }
 
 // Versão do app (bate com o cache do Service Worker). Atualize junto com sw.js.
-const APP_VERSION = 'v193';
+const APP_VERSION = 'v194';
 try {
   const _vEl = document.getElementById('app-version');
   if (_vEl) _vEl.textContent = APP_VERSION;
