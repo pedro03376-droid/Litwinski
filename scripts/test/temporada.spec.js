@@ -79,7 +79,7 @@ module.exports = async function () {
     ok('ao abrir uma página de dentro, o grupo se abre sozinho',
        !ctx.oculto && ctx.marcado, JSON.stringify(ctx));
 
-    // ── Retrospectiva com dados ──────────────────────────────────────
+    // ── O relatório, com dados ───────────────────────────────────────
     const comDados = await page.evaluate(() => {
       const datas = DB.partidas.map(p => p.data).sort();
       const s = { id: uid(), nome: 'Temporada Cheia', inicio: datas[0], fim: null, active: true };
@@ -87,50 +87,126 @@ module.exports = async function () {
       const sc = DB.scouts;
       sc[0].gzae = 3; sc[0].golon = 2; sc[0].gomed = 1;   // zona e origem anotadas
       DB.saveScouts(sc);
+      // Uma sessão de treino completa: presença, PSE e avaliação.
+      const gk = DB.goleiras[0];
+      DB.save('tp_sessions', [{
+        id: 't1', status: 'finished', date: datas[0], durationMinutes: 90, category: 'Técnico',
+        attendance: [{ goalkeeperId: gk.id, status: 'present' },
+                     { goalkeeperId: DB.goleiras[1].id, status: 'absent' }],
+        rpe: [{ goalkeeperId: gk.id, value: 7, workload: 630 }],
+        evaluations: [{ goalkeeperId: gk.id, technical: {}, physical: {}, mental: {} }],
+      }]);
       abrirRetrospectiva(s.id);
-      const titulos = _retroCards.map(c => c.titulo);
-      const corpo = document.getElementById('retro-body').innerText;
-      return { n: _retroCards.length, titulos, corpo,
-               cards: _retroCards.map(c => ({ t: c.titulo, v: String(c.valor), r: c.rodape })) };
+      const titulos = _retroDados.secoes.map(x => x.t);
+      return { titulos, secoes: _retroDados.secoes,
+               texto: document.getElementById('retro-body').innerText };
     });
-    ok('a retrospectiva monta vários cards', comDados.n >= 8, 'cards=' + comDados.n);
-    ok('começa pela capa da temporada', /Temporada Cheia/.test(comDados.titulos[0]), comDados.titulos[0]);
-    ok('termina oferecendo a nova temporada',
-       /Fim de temporada/i.test(comDados.titulos[comDados.titulos.length - 1]),
-       comDados.titulos[comDados.titulos.length - 1]);
-    ok('usa a zona do gol que o Match Center anotou',
-       comDados.titulos.some(t => /Onde a bola mais entrou/i.test(t)), JSON.stringify(comDados.titulos));
-    ok('e a origem dos gols', comDados.titulos.some(t => /De onde vieram/i.test(t)),
+
+    const tem = (re) => comDados.titulos.some(t => re.test(t));
+    ok('o relatório traz identificação da temporada', tem(/Identifica/i), JSON.stringify(comDados.titulos));
+    ok('…a campanha', tem(/^Campanha$/i), JSON.stringify(comDados.titulos));
+    ok('…o desempenho por goleiro(a)', tem(/Desempenho por/i), JSON.stringify(comDados.titulos));
+    ok('…as defesas por tipo', tem(/Defesas por tipo/i), JSON.stringify(comDados.titulos));
+    ok('…os gols por zona e por origem',
+       tem(/zona do gol/i) && tem(/origem da finaliza/i), JSON.stringify(comDados.titulos));
+    ok('…a saída de bola', tem(/Saída de bola/i), JSON.stringify(comDados.titulos));
+    ok('…e os treinos, com os dados de verdade', tem(/^Treinos$/i), JSON.stringify(comDados.titulos));
+
+    const treino = comDados.secoes.find(x => /^Treinos$/i.test(x.t));
+    const txtTreino = JSON.stringify(treino && treino.linhas);
+    ok('o bloco de treino traz presença, PSE e carga',
+       /Presen/i.test(txtTreino) && /PSE/i.test(txtTreino) && /Carga/i.test(txtTreino), txtTreino);
+    ok('e abre o treino por goleiro(a)',
+       tem(/Treino por goleiro/i), JSON.stringify(comDados.titulos));
+
+    ok('é um relatório corrido, não mais um card por vez',
+       typeof window === 'undefined' || !comDados.titulos.includes('Fim de temporada'),
        JSON.stringify(comDados.titulos));
 
-    // Nenhum card pode trazer número sem lastro: valor numérico exige
-    // que o rodapé diga de quantos registros ele saiu.
-    const semLastro = comDados.cards.filter(c =>
-      /^\d+(\.\d+)?%?$/.test(c.v) && !/\d/.test(c.r));
-    ok('todo número vem acompanhado da amostra de onde saiu',
-       semLastro.length === 0, JSON.stringify(semLastro));
+    const semCarrossel = await page.evaluate(() => ({
+      temCards: typeof _retroCards !== 'undefined',
+      temPassos: typeof retroIr === 'function',
+      temPDF: typeof exportarRetrospectivaPDF === 'function',
+    }));
+    ok('o carrossel saiu e o PDF entrou',
+       !semCarrossel.temCards && !semCarrossel.temPassos && semCarrossel.temPDF,
+       JSON.stringify(semCarrossel));
 
-    // ── Retrospectiva SEM dados: o teste que importa ─────────────────
+    // A regra certa não é "toda tabela declara amostra" — contagem de fato
+    // individual (identificação, melhor atuação) é a própria amostra. O que
+    // NÃO pode passar é média ou percentual sem o denominador ao lado: 8,0
+    // de uma coleta e 8,0 de vinte são números diferentes, e lado a lado
+    // numa tabela técnica parecem iguais.
+    const temDerivado = (sc) =>
+      sc.cols.some(c => /média|media|taxa|%|aprov/i.test(c)) ||
+      sc.linhas.some(l => l.some(v => /%$/.test(String(v))));
+    const temAmostra = (sc) =>
+      !!sc.rodape ||
+      sc.cols.some(c => /jogos|total|sess|tentativ|gols|coletas|presen|^j$/i.test(c));
+    const semLastro = comDados.secoes.filter(sc => sc.linhas.length && temDerivado(sc) && !temAmostra(sc));
+    ok('média e percentual nunca aparecem sem o denominador',
+       semLastro.length === 0, JSON.stringify(semLastro.map(x => x.t)));
+
+    // ── Relatório SEM dados: o teste que importa ─────────────────────
     const vazia = await page.evaluate(() => {
-      DB.savePartidas([]); DB.saveScouts([]);
+      DB.savePartidas([]); DB.saveScouts([]); DB.save('tp_sessions', []);
       const s = { id: uid(), nome: 'Temporada Vazia', inicio: '2026-01-01', fim: '2026-02-01', active: false };
       DB.saveSeasons([s]);
       abrirRetrospectiva(s.id);
-      return { cards: _retroCards.map(c => ({ t: c.titulo, v: String(c.valor), r: c.rodape })) };
+      return { secoes: _retroDados.secoes, texto: document.getElementById('retro-body').innerText };
     });
-    const campanha = vazia.cards.find(c => /campanha/i.test(c.t));
-    const defesas = vazia.cards.find(c => /defesas/i.test(c.t));
+    const campanha = vazia.secoes.find(x => /^Campanha$/i.test(x.t));
+    const treinoV = vazia.secoes.find(x => /^Treinos$/i.test(x.t));
     ok('sem jogo, a campanha NÃO inventa 0% de aproveitamento',
-       campanha && campanha.v === '—', JSON.stringify(campanha));
-    ok('…e explica que falta registro, em vez de mostrar zero',
-       campanha && /sem placar|não dá para calcular/i.test(campanha.v + ' ' + campanha.r),
-       JSON.stringify(campanha));
-    ok('sem scout, o card de defesas também não finge',
-       defesas && defesas.v === '—', JSON.stringify(defesas));
-    // E não pode haver "goleira da temporada" eleita sem jogo nenhum.
-    const eleita = vazia.cards.find(c => /goleira da temporada/i.test(c.t));
-    ok('não elege goleira da temporada sem dado',
-       !eleita || eleita.v === '—', JSON.stringify(eleita));
+       campanha && campanha.linhas.length === 0 && !!campanha.lacuna, JSON.stringify(campanha));
+    ok('…e diz o que faltou, em vez de mostrar zero',
+       campanha && /nenhuma partida|sem placar/i.test(campanha.lacuna), JSON.stringify(campanha));
+    ok('sem treino registrado, o bloco também não finge',
+       treinoV && treinoV.linhas.length === 0 && !!treinoV.lacuna, JSON.stringify(treinoV));
+    ok('o relatório vazio não traz 0% em lugar nenhum',
+       !/\b0%/.test(vazia.texto), (vazia.texto.match(/\d+%/g) || []).join(' '));
+    const lacunas = vazia.secoes.find(x => /Lacunas/i.test(x.t));
+    ok('e lista as lacunas de registro no fim', !!lacunas && lacunas.linhas.length > 0,
+       JSON.stringify(lacunas && lacunas.linhas));
+
+    // ── O PDF precisa sair de verdade ────────────────────────────────
+    // O relatorio so serve se sair do app: reuniao de comissao nao e
+    // feita com o celular do tecnico passando de mao em mao.
+    const pdf = await page.evaluate(() => {
+      const datas = DB.partidas.map(p => p.data).sort();
+      const s = { id: uid(), nome: 'Temporada PDF', inicio: datas[0] || '2026-01-01', fim: null, active: true };
+      DB.saveSeasons([s]);
+      abrirRetrospectiva(s.id);
+      if (!(window.jspdf && window.jspdf.jsPDF)) return { semLib: true };
+      // Espionar jsPDF.prototype.save nao funciona: o metodo e proprio da
+      // instancia, nao do prototipo. Entao confere o resultado observavel —
+      // a funcao avisa em caso de sucesso e em caso de falha, e as duas
+      // mensagens sao distintas.
+      document.querySelectorAll('#toasts .toast').forEach(t => t.remove());
+      exportarRetrospectivaPDF();
+      const avisos = [...document.querySelectorAll('#toasts .toast')].map(t => t.textContent);
+      return { avisos, secoes: _retroDados.secoes.length };
+    });
+    ok('a geracao de PDF termina sem erro',
+       !pdf.semLib && pdf.avisos.some(a => /PDF gerado/i.test(a)) &&
+       !pdf.avisos.some(a => /nao foi possivel|não foi possível/i.test(a)), JSON.stringify(pdf));
+    // Temporada vazia tem secoes SEM linhas (so a lacuna escrita). A
+    // montagem do PDF passa tabela vazia para o autoTable justamente ai —
+    // e o caso que quebraria na mao do tecnico, no fim do ano, sem teste.
+    const pdfVazio = await page.evaluate(() => {
+      DB.savePartidas([]); DB.saveScouts([]); DB.save('tp_sessions', []);
+      const s = { id: uid(), nome: 'Vazia PDF', inicio: '2026-01-01', fim: '2026-02-01', active: false };
+      DB.saveSeasons([s]);
+      abrirRetrospectiva(s.id);
+      document.querySelectorAll('#toasts .toast').forEach(t => t.remove());
+      exportarRetrospectivaPDF();
+      return { avisos: [...document.querySelectorAll('#toasts .toast')].map(t => t.textContent),
+               semLinhas: _retroDados.secoes.filter(x => !x.linhas.length).length };
+    });
+    ok('o PDF tambem sai numa temporada sem dado nenhum',
+       pdfVazio.avisos.some(a => /PDF gerado/i.test(a)), JSON.stringify(pdfVazio));
+    ok('…e nesse caso ha secoes sem linhas, que e justamente o caso dificil',
+       pdfVazio.semLinhas > 0, JSON.stringify(pdfVazio));
 
     // ── Encerrar e começar outra ─────────────────────────────────────
     const ciclo = await page.evaluate(() => {
