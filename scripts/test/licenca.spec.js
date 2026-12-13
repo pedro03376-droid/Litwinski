@@ -82,6 +82,29 @@ module.exports = async function () {
     const { page } = await abrirApp(browser, { semear: semente({ goleiras: 2, partidas: 3 }), reducedMotion: 'reduce' });
     await page.evaluate(EMISSOR);
 
+    // ── 0. O app ENTREGUE está trancado ─────────────────────────────
+    // Os testes abaixo instalam chaves de mentira para exercitar os
+    // caminhos. Estes dois olham o app como ele sai para o ar: se
+    // alguém voltar pubKeyJwk para null, o buraco reabre em silêncio.
+    const instalada = await page.evaluate(() => ({
+      tem: !!BILLING.pubKeyJwk,
+      curva: BILLING.pubKeyJwk && BILLING.pubKeyJwk.crv,
+      // a chave publicada só pode CONFERIR; 'd' aqui seria a privada
+      temPrivada: !!(BILLING.pubKeyJwk && BILLING.pubKeyJwk.d),
+    }));
+    ok('a chave pública de licença está instalada no app', instalada.tem, JSON.stringify(instalada));
+    ok('…é P-256 e NÃO carrega a parte privada',
+       instalada.curva === 'P-256' && !instalada.temPrivada, JSON.stringify(instalada));
+    {
+      const antigoReal = await page.evaluate(() => {
+        const base = 'ANUAL|ZZZ999|gkhub-2026-assinatura';
+        let h = 0; for (let i = 0; i < base.length; i++) h = (h * 31 + base.charCodeAt(i)) >>> 0;
+        return 'GKH-ANUAL-ZZZ999-' + ('0' + (h % 1296).toString(36)).slice(-2).toUpperCase();
+      });
+      ok('no app de verdade, o código forjável do formato antigo não ativa mais',
+         (await aplicar(page, antigoReal)).ok === false, antigoReal);
+    }
+
     const dono   = await page.evaluate(() => window.__lic.novoPar());
     const outro  = await page.evaluate(() => window.__lic.novoPar());
     await comChave(page, dono.pub);

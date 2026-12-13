@@ -14105,7 +14105,7 @@ const BILLING = {
      assinatura, que a tranca ainda não está no lugar. Para instalar:
      abra ferramentas/licenca.html, gere o par de chaves e cole aqui o
      JWK público que a ferramenta mostrar.                              */
-  pubKeyJwk: null,
+  pubKeyJwk: {"crv":"P-256","kty":"EC","x":"82Xdiq9OCaPYggu4qrRRKKk8OJ-LrXABw9CfkxSBlc8","y":"-icW-xQqc7kelH7C9ICgs8GjN_D4WUE623IysjXGLKA","key_ops":["verify"],"ext":true},
 };
 function _subDay(ts) { try { return new Date(ts).toISOString().slice(0, 10); } catch (e) { return ''; } }
 function _subGet() { const s = clubSettings(); return (s && s.sub) ? s.sub : null; }
@@ -15481,7 +15481,7 @@ if ('serviceWorker' in navigator) {
 }
 
 // Versão do app (bate com o cache do Service Worker). Atualize junto com sw.js.
-const APP_VERSION = 'v197';
+const APP_VERSION = 'v198';
 try {
   const _vEl = document.getElementById('app-version');
   if (_vEl) _vEl.textContent = APP_VERSION;
