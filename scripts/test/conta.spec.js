@@ -53,8 +53,15 @@ module.exports = async function () {
       return { tag: el && el.tagName, opcoes: el ? [...el.options].map(o => o.value) : [] };
     });
     ok('modalidade virou seletor, não campo de texto', modal.tag === 'SELECT', JSON.stringify(modal));
-    ok('…com futsal e beach entre as opções',
-       modal.opcoes.includes('futsal') && modal.opcoes.includes('beach'), JSON.stringify(modal.opcoes));
+    // Só futsal: oferecer uma modalidade sem referência calibrada atrás
+    // dela produziria nota automática com o parâmetro errado.
+    ok('só futsal é oferecido',
+       modal.opcoes.length === 1 && modal.opcoes[0] === 'futsal', JSON.stringify(modal.opcoes));
+    ok('e o cadastro grava exatamente isso',
+       await page.evaluate(async () => {
+         await criarContaLocal('Clube X', 'u1', 'Senha1234', document.getElementById('reg-sport').value);
+         return JSON.parse(localStorage.getItem('gkhub_conta_local')).modalidade;
+       }) === 'futsal', 'modalidade gravada');
 
     // ── O medidor de senha fala enquanto digita ──────────────────────
     const medidor = await page.evaluate(() => {

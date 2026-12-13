@@ -1,95 +1,127 @@
 /*
- * Login contra o backend — o que o treinador lê quando dá errado.
+ * Login — e a promessa de que ele não depende de servidor nenhum.
  *
- * O backend de e-mail/senha roda no plano gratuito do Render e hiberna sem
- * uso: medido, levou 52 s para acordar, devolvendo erro nesse meio-tempo.
- * O código antigo tratava QUALQUER resposta diferente de 200 como credencial
- * errada, então um servidor dormindo dizia "Email ou senha incorretos".
- * O treinador lia que errou a senha — na beira da quadra, minutos antes do
- * jogo — e ia trocar uma senha que estava certa.
+ * Histórico: o login de usuário e senha batia num backend que rodava no
+ * plano gratuito do Render e hibernava. Medido, levava 52 s para acordar,
+ * devolvendo erro nesse meio-tempo — e o treinador, na beira da quadra,
+ * lia "email ou senha incorretos" e ia trocar uma senha que estava certa.
  *
- * Aqui cada resposta do servidor é forjada e se confere a frase exata que
- * aparece na tela.
+ * O servidor saiu. O que estes testes travam é o resultado disso:
+ *   1. entrar NÃO abre conexão de rede nenhuma;
+ *   2. a resposta é imediata, não em dezenas de segundos;
+ *   3. a mensagem distingue "não existe conta aqui" de "senha não confere";
+ *   4. a senha certa entra.
+ *
+ * O caso 1 é o que importa: se alguém reintroduzir uma chamada de rede no
+ * caminho do login, este teste cai antes de o treinador descobrir em jogo.
  */
 const playwright = require('playwright');
-const { abrirNavegador, abrirApp, criarChecks, semente } = require('./harness');
+const { abrirNavegador, abrirApp, criarChecks, semente, assentar } = require('./harness');
 
 // Abre o app SEM sessão: assim a tela de login aparece de verdade.
-function semSessao() {
+function semSessao(conta) {
   const base = semente({ goleiras: 0, partidas: 0 });
-  return { arg: base.arg, fn: function (o) {
-    // Reaproveita o seed normal e remove só a sessão.
-    o.__semSessao = true;
+  return { arg: { legal: base.arg.legal, conta: conta || null }, fn: function (o) {
     localStorage.clear();
     localStorage.setItem('gkhub_legal', JSON.stringify({ v: o.legal, at: new Date().toISOString() }));
     localStorage.setItem('gkhub_onboarded', '1');
     localStorage.setItem('gkhub_welcome_seen', '1');
+    if (o.conta) localStorage.setItem('gkhub_conta_local', JSON.stringify(o.conta));
   } };
 }
 
-// Faz o backend responder o que o teste quiser, sem rede de verdade.
-async function backendResponde(page, resposta) {
-  await page.route('**/api/v1/auth/login', async (route) => {
-    if (resposta === 'timeout') { await new Promise((r) => setTimeout(r, 2000)); return route.abort('timedout'); }
-    if (resposta === 'offline') return route.abort('failed');
-    await route.fulfill({ status: resposta.status, contentType: 'application/json',
-                          body: JSON.stringify(resposta.body || {}) });
-  });
-}
-
-async function tentarEntrar(page) {
-  await page.evaluate(() => {
-    document.getElementById('auth-email').value = 'tecnico@clube.com';
-    document.getElementById('auth-pass').value = 'senha-correta';
-  });
+async function tentarEntrar(page, usuario, senha) {
+  await page.evaluate((c) => {
+    document.getElementById('auth-email').value = c.u;
+    document.getElementById('auth-pass').value = c.s;
+  }, { u: usuario, s: senha });
+  const t0 = Date.now();
   await page.evaluate(() => authLogin());
   await page.waitForFunction(() => {
     const e = document.getElementById('auth-err');
-    return e && e.style.display === 'block';
+    const ov = document.getElementById('auth-overlay');
+    return (e && e.style.display === 'block') || (ov && ov.classList.contains('hidden'));
   }, { timeout: 15000 }).catch(() => {});
-  return page.evaluate(() => (document.getElementById('auth-err')?.textContent || '').trim());
+  const ms = Date.now() - t0;
+  const msg = await page.evaluate(() => (document.getElementById('auth-err')?.textContent || '').trim());
+  const entrou = await page.evaluate(() => !!document.getElementById('auth-overlay')?.classList.contains('hidden'));
+  return { msg, ms, entrou };
+}
+
+// Cria uma conta local de verdade (com o PBKDF2 do próprio app) para o
+// teste não depender de um hash escrito à mão aqui, que envelheceria.
+async function contaReal(browser, usuario, senha) {
+  const { page } = await abrirApp(browser, { semear: semSessao(), reducedMotion: 'reduce' });
+  const conta = await page.evaluate(async (c) => {
+    await criarContaLocal('Clube de Teste', c.u, c.s, 'futsal');
+    return JSON.parse(localStorage.getItem('gkhub_conta_local'));
+  }, { u: usuario, s: senha });
+  await page.close();
+  return conta;
 }
 
 module.exports = async function () {
   const ok = criarChecks();
   const browser = await abrirNavegador(playwright);
   try {
-    const casos = [
-      { nome: 'servidor hibernando (503)', resp: { status: 503 }, culpaDoUsuario: false },
-      { nome: 'servidor com erro (500)',   resp: { status: 500 }, culpaDoUsuario: false },
-      { nome: 'gateway caído (502)',       resp: { status: 502 }, culpaDoUsuario: false },
-      { nome: 'senha realmente errada (401)', resp: { status: 401 }, culpaDoUsuario: true },
-      { nome: 'acesso negado (403)',       resp: { status: 403 }, culpaDoUsuario: true },
-      { nome: 'sem internet',              resp: 'offline',        culpaDoUsuario: false },
-    ];
-
-    for (const c of casos) {
+    // ── 1. Sem conta neste aparelho ────────────────────────────────
+    {
       const { page } = await abrirApp(browser, { semear: semSessao(), reducedMotion: 'reduce' });
-      await backendResponde(page, c.resp);
-      const msg = await tentarEntrar(page);
-      const culpaSenha = /senha|email/i.test(msg) && /incorret|inválid/i.test(msg);
+      const chamadas = [];
+      page.on('request', (r) => { if (!/^(data|blob):/.test(r.url()) && !r.url().startsWith('file://')) chamadas.push(r.url()); });
 
-      if (c.culpaDoUsuario) {
-        ok(c.nome + ': avisa que a credencial está errada', culpaSenha, '"' + msg + '"');
-      } else {
-        ok(c.nome + ': NÃO culpa a senha do treinador', !culpaSenha, '"' + msg + '"');
-        ok(c.nome + ': explica que o problema é do servidor',
-           /servidor/i.test(msg), '"' + msg + '"');
-      }
+      const r = await tentarEntrar(page, 'tecnico@clube.com', 'qualquer123');
+      ok('sem conta: diz que não há conta aqui, não "senha errada"',
+         /nenhuma conta/i.test(r.msg), '"' + r.msg + '"');
+      ok('…e aponta o caminho (Google ou cadastro)',
+         /google|cadastr/i.test(r.msg), '"' + r.msg + '"');
+      ok('a resposta é imediata, não espera servidor acordar',
+         r.ms < 3000, r.ms + 'ms');
+      ok('entrar não abre conexão de rede nenhuma',
+         chamadas.length === 0, chamadas.join(' | ') || 'nenhuma');
       await page.close();
     }
 
-    // O botão não pode ficar preso em "Entrando…" para sempre.
-    const { page } = await abrirApp(browser, { semear: semSessao(), reducedMotion: 'reduce' });
-    await backendResponde(page, 'timeout');
-    await tentarEntrar(page);
-    const botao = await page.evaluate(() => {
-      const b = document.getElementById('auth-login-btn');
-      return { texto: (b?.textContent || '').trim(), travado: !!b?.disabled };
-    });
-    ok('o botão volta ao normal depois da falha, não fica preso',
-       !botao.travado && /entrar/i.test(botao.texto), JSON.stringify(botao));
-    await page.close();
+    // ── 2. Conta existe, senha errada ──────────────────────────────
+    const conta = await contaReal(browser, 'tecnico', 'Senha1234');
+    {
+      const { page } = await abrirApp(browser, { semear: semSessao(conta), reducedMotion: 'reduce' });
+      const chamadas = [];
+      page.on('request', (r) => { if (!/^(data|blob):/.test(r.url()) && !r.url().startsWith('file://')) chamadas.push(r.url()); });
+
+      const r = await tentarEntrar(page, 'tecnico', 'ErradaDeProposito9');
+      ok('senha errada: avisa que não confere', /n(ã|a)o conferem|incorret/i.test(r.msg), '"' + r.msg + '"');
+      ok('senha errada: não entra', !r.entrou, 'entrou=' + r.entrou);
+      ok('senha errada: nada é enviado para fora', chamadas.length === 0, chamadas.join(' | ') || 'nenhuma');
+      ok('senha errada: o campo de senha é limpo',
+         (await page.evaluate(() => document.getElementById('auth-pass').value)) === '', 'campo');
+      await page.close();
+    }
+
+    // ── 3. Senha certa entra ───────────────────────────────────────
+    {
+      const { page } = await abrirApp(browser, { semear: semSessao(conta), reducedMotion: 'reduce' });
+      const chamadas = [];
+      page.on('request', (r) => { if (!/^(data|blob):/.test(r.url()) && !r.url().startsWith('file://')) chamadas.push(r.url()); });
+
+      const r = await tentarEntrar(page, 'tecnico', 'Senha1234');
+      ok('senha certa: entra', r.entrou, 'msg="' + r.msg + '"');
+      ok('senha certa: entra na hora', r.ms < 4000, r.ms + 'ms');
+      ok('senha certa: também sem rede', chamadas.length === 0, chamadas.join(' | ') || 'nenhuma');
+
+      await assentar(page);
+      ok('senha certa: o app abre no painel, sem tela intermediária de "escolha o clube"',
+         await page.evaluate(() => !document.getElementById('club-selector-overlay')), 'overlay removido');
+      await page.close();
+    }
+
+    // ── 4. Maiúscula no usuário não atrapalha ──────────────────────
+    {
+      const { page } = await abrirApp(browser, { semear: semSessao(conta), reducedMotion: 'reduce' });
+      const r = await tentarEntrar(page, '  TECNICO ', 'Senha1234');
+      ok('usuário com espaço e maiúscula ainda entra', r.entrou, 'msg="' + r.msg + '"');
+      await page.close();
+    }
   } finally {
     await browser.close();
   }

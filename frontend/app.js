@@ -171,7 +171,11 @@ function _nowParts() {
 }
 function _uid() { return 'x' + Date.now().toString(36) + Math.floor(Math.random() * 1e6).toString(36); }
 function _currentUserName() {
-  return localStorage.getItem('gkhub_backend_email') || localStorage.getItem('gkhub_user_name') || 'Você';
+  // 'gkhub_backend_email' é resto do servidor central: só é lido, para o
+  // histórico de quem já usava o app não trocar de autor de uma vez.
+  return localStorage.getItem('gkhub_backend_email')
+      || localStorage.getItem('gkhub_user_name')
+      || 'Você';
 }
 
 // Audit log — capped ring buffer
@@ -1449,22 +1453,17 @@ function renderPeriodizacao() {
     ${rows}`;
 }
 
-// Metodologia — transparência das notas e referências por naipe (editável)
-let _metodoMod = 'futsal';
-function _metodoSwitch(mod) { _metodoMod = (mod === 'beach') ? 'beach' : 'futsal'; openMetodologia(); }
+// Metodologia — transparência das notas e referências por naipe (editável).
+// Só futsal: era a única modalidade com referência de fato calibrada, e
+// manter uma aba de beach soccer sugeria um ajuste que o app não oferece
+// mais. O bloco de beach segue no código para ler cadastro antigo.
 function openMetodologia() {
-  const mod = _metodoMod;
+  const mod = 'futsal';
   const b = gkBench(mod);
   let modal = document.getElementById('metodo-modal');
   if (!modal) { modal = document.createElement('div'); modal.id = 'metodo-modal'; modal.className = 'modal-backdrop'; document.body.appendChild(modal); }
   const num = (v) => (v != null ? v : '');
-  const tab = (m, l) => `<button class="btn btn-sm ${mod === m ? 'btn-primary' : 'btn-secondary'}" onclick="_metodoSwitch('${m}')">${l}</button>`;
-  const eixos = mod === 'beach' ? `
-        <ul style="margin:8px 0 8px 18px;">
-          <li><b>Defesa</b> — eficiência defensiva (% de defesa). No beach soccer o jogo é de alto placar e há finalizações de qualquer zona (voleios, bicicletas), então a <b>referência de % de defesa é menor</b>.</li>
-          <li><b>Distribuição</b> — o goleiro é a <b>"primeira linha de ataque"</b>: participa da criação/finalização de ~60% dos gols via arremesso longo. Por isso a distribuição <b>pesa mais</b> aqui.</li>
-          <li><b>Tático</b> — interceptações e saídas (comando de área na areia).</li>
-        </ul>` : `
+  const eixos = `
         <ul style="margin:8px 0 8px 18px;">
           <li><b>Defesa</b> — eficiência defensiva (% de defesa), incluindo altas, baixas, central, 1×1 e esquadros.</li>
           <li><b>Distribuição</b> — precisão da reposição (curta + longa). No futsal de elite, ~41% das ações do goleiro são com bola.</li>
@@ -1472,12 +1471,11 @@ function openMetodologia() {
         </ul>`;
   modal.innerHTML = `
     <div class="modal" style="max-width:640px;">
-      <div class="modal-header"><span class="modal-title"><svg class=ic><use href=#i-books></use></svg> Metodologia & Referências</span><button class="modal-close" onclick="closeModal('metodo-modal')">&times;</button></div>
+      <div class="modal-header"><span class="modal-title"><svg class=ic><use href=#i-books></use></svg> Metodologia &amp; Referências</span><button class="modal-close" onclick="closeModal('metodo-modal')">&times;</button></div>
       <div class="modal-body" style="font-size:13px;line-height:1.6;">
-        <div style="display:flex;gap:8px;margin-bottom:12px;">${tab('futsal', 'Futsal')}${tab('beach', 'Beach Soccer')}</div>
-        <p><b>Modalidade:</b> ${GKHUB_MODALIDADES[mod]}. As notas automáticas combinam três eixos, com pesos ajustados à realidade da modalidade:</p>
+        <p><b>Modalidade: Futsal.</b> A nota automática combina três eixos:</p>
         ${eixos}
-        <p><b>Ajuste por naipe:</b> a literatura aponta diferenças <i>qualitativas</i> (no feminino, menor velocidade de chute → mais defesas possíveis e ênfase em precisão/posicionamento). Não há normas numéricas fechadas por naipe/modalidade, então os valores abaixo são <b>referências calibráveis</b> (o nível que corresponde à nota “Boa” = 7,0), não normas absolutas.</p>
+        <p><b>Ajuste por naipe:</b> a literatura aponta diferenças <i>qualitativas</i> (no feminino, menor velocidade de chute → mais defesas possíveis e ênfase em precisão/posicionamento). Não há normas numéricas fechadas por naipe, então os valores abaixo são <b>referências calibráveis</b> (o nível que corresponde à nota “Boa” = 7,0), não normas absolutas.</p>
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;margin:12px 0;">
           <div>
             <div style="font-weight:700;margin-bottom:6px;">Feminino</div>
@@ -1490,37 +1488,56 @@ function openMetodologia() {
             <label class="form-label" style="margin-top:6px;">precisão distrib. ref.</label><input type="number" step="0.01" min="0" max="1" class="form-input" id="mt-m-dist" value="${num(b.masculino.dist)}">
           </div>
         </div>
-        <div style="font-weight:700;margin:6px 0;">Pesos (${GKHUB_MODALIDADES[mod]})</div>
+        <div style="font-weight:700;margin:6px 0;">Pesos</div>
+        <!-- step 0.01, não 0.05: os pesos padrão são 0,60 / 0,28 / 0,12 e
+             com passo de 0,05 o próprio navegador marcava dois deles como
+             inválidos (borda vermelha) assim que a janela abria. -->
         <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;">
-          <div><label class="form-label">Defesa</label><input type="number" step="0.05" min="0" max="1" class="form-input" id="mt-w-def" value="${num(b.weights.defesa)}"></div>
-          <div><label class="form-label">Distribuição</label><input type="number" step="0.05" min="0" max="1" class="form-input" id="mt-w-dist" value="${num(b.weights.dist)}"></div>
-          <div><label class="form-label">Tático</label><input type="number" step="0.05" min="0" max="1" class="form-input" id="mt-w-tat" value="${num(b.weights.tatico)}"></div>
+          <div><label class="form-label" for="mt-w-def">Defesa</label><input type="number" step="0.01" min="0" max="1" class="form-input" id="mt-w-def" value="${num(b.weights.defesa)}" oninput="_mtSoma()"></div>
+          <div><label class="form-label" for="mt-w-dist">Distribuição</label><input type="number" step="0.01" min="0" max="1" class="form-input" id="mt-w-dist" value="${num(b.weights.dist)}" oninput="_mtSoma()"></div>
+          <div><label class="form-label" for="mt-w-tat">Tático</label><input type="number" step="0.01" min="0" max="1" class="form-input" id="mt-w-tat" value="${num(b.weights.tatico)}" oninput="_mtSoma()"></div>
         </div>
-        <details style="margin-top:14px;"><summary style="cursor:pointer;font-weight:600;">Fontes</summary>
+        <div style="font-size:11px;color:var(--muted);margin-top:4px;" id="mt-soma"></div>
+        <details style="margin-top:14px;"><summary style="cursor:pointer;font-weight:600;">Como estes números foram escolhidos</summary>
           <div style="font-size:12px;color:var(--muted);margin-top:8px;">
-            • Indicadores de desempenho de goleiro (% de defesa, gols sofridos, distribuição, comando de área) — Apunts Sports Medicine (2023).<br>
-            • Futsal de elite: ações ofensivas ~58% vs defensivas ~42% — pesquisas de futsal (ResearchGate).<br>
-            • Beach soccer: goleiro como "primeira linha de ataque", participa de ~60% dos gols; distribuição por arremesso longo é indicador-chave — FIFA Training Centre (2025); Beach Soccer Worldwide; PLOS One (2019, indicadores técnico-táticos).<br>
-            • Diferenças por naipe: no <b>masculino</b>, maior <b>velocidade/potência de chute</b> → referência de % de defesa mais exigente (menor) que a feminina para a mesma qualidade; no <b>feminino</b>, ênfase em precisão/posicionamento — De-la-Cruz-Torres et al. (2025); indicadores de goleiro (Apunts, 2023); save% de elite ~70–75% no campo, menor no futsal (referências gerais de goleiro).<br>
-            <i>Referências por naipe são defaults calibráveis (não normas fechadas); as notas manuais do scout sempre têm prioridade sobre a automática.</i>
+            <b>O que é referência e o que é regra.</b> Os três pesos são uma escolha editorial do GK Hub, não um número publicado: a literatura diz <i>quais</i> indicadores importam, não quanto cada um vale numa nota única. Já as referências de % de defesa e de precisão de distribuição são âncoras — o valor que o app trata como desempenho “Bom” (7,0).<br><br>
+            <b>Por que a distribuição pesa tanto no futsal.</b> Em nível de elite, perto de <b>41% das ações do goleiro são com a bola nos pés/mãos</b>, muito acima do futebol de campo; por isso ela entra com 0,28 e não como detalhe.<br><br>
+            <b>Por que a referência feminina é maior que a masculina.</b> Não é julgamento de qualidade: com maior velocidade de chute no masculino, a mesma goleira defenderia uma fração menor das finalizações. Manter a mesma âncora nos dois naipes puniria o masculino por um fator que não é dele.<br><br>
+            <b>Fontes:</b> indicadores de desempenho de goleiro (% de defesa, gols sofridos, distribuição, comando de área) — Apunts Sports Medicine (2023); perfil de ações no futsal de elite (~58% ofensivas / ~42% defensivas); diferenças por naipe em velocidade de finalização — De-la-Cruz-Torres et al. (2025).<br><br>
+            <i>Nada aqui é norma de federação. Se a sua realidade é outra, troque os valores acima: a nota passa a ser calculada com eles. E a nota manual do scout sempre tem prioridade sobre a automática.</i>
           </div>
         </details>
       </div>
       <div class="modal-footer">
-        <button class="btn btn-secondary" onclick="_metodoRestore('${mod}')">Restaurar ${GKHUB_MODALIDADES[mod]}</button>
+        <button class="btn btn-secondary" onclick="_metodoRestore('futsal')">Restaurar padrão</button>
         <button class="btn btn-primary" onclick="saveMetodologia()">Salvar referências</button>
       </div>
     </div>`;
   openModal('metodo-modal');
+  _mtSoma();
+}
+// Os três pesos deveriam somar 1. Nada impede outro valor (a nota é
+// normalizada), mas quem mexe num peso costuma não perceber que tirou a
+// soma do lugar — então a tela diz quanto está dando.
+function _mtSoma() {
+  const el = document.getElementById('mt-soma'); if (!el) return;
+  const v = ['mt-w-def', 'mt-w-dist', 'mt-w-tat']
+    .map(id => parseFloat(document.getElementById(id)?.value) || 0);
+  const s = Math.round(v.reduce((a, b) => a + b, 0) * 100) / 100;
+  const certo = Math.abs(s - 1) < 0.005;
+  el.style.color = certo ? 'var(--muted)' : 'var(--warning)';
+  el.textContent = certo
+    ? 'Soma: 1,00 — equilibrado.'
+    : 'Soma: ' + s.toFixed(2).replace('.', ',') + ' — o ideal é 1,00.';
 }
 function _metodoRestore(mod) {
   try { const all = JSON.parse(localStorage.getItem('gkhub_bench') || '{}'); delete all[mod]; if (all.feminino || all.masculino || all.weights) { delete all.feminino; delete all.masculino; delete all.weights; } localStorage.setItem('gkhub_bench', JSON.stringify(all)); } catch (e) {}
-  toast('Referências de ' + GKHUB_MODALIDADES[mod] + ' restauradas.', 'info');
+  toast('Referências restauradas.', 'info');
   openMetodologia();
 }
 function saveMetodologia() {
   const num = (id) => parseFloat(document.getElementById(id)?.value);
-  const mod = _metodoMod;
+  const mod = 'futsal';
   let all = {};
   try { all = JSON.parse(localStorage.getItem('gkhub_bench') || '{}'); } catch (e) { all = {}; }
   // compat: se houver bench antigo em formato plano, migra para futsal
@@ -1531,9 +1548,9 @@ function saveMetodologia() {
     weights:   { defesa: num('mt-w-def'), dist: num('mt-w-dist'), tatico: num('mt-w-tat') },
   };
   localStorage.setItem('gkhub_bench', JSON.stringify(all));
-  logAudit('Clube', 'Ajustou a metodologia de notas (' + GKHUB_MODALIDADES[mod] + ')');
+  logAudit('Clube', 'Ajustou a metodologia de notas (futsal)');
   closeModal('metodo-modal');
-  toast('Referências de ' + GKHUB_MODALIDADES[mod] + ' salvas.', 'success');
+  toast('Referências salvas.', 'success');
   if (typeof refreshDashboard === 'function') refreshDashboard();
 }
 // Luminância relativa (0=preto, 1=branco) de uma cor hex.
@@ -1904,7 +1921,7 @@ function navigate(page) {
   if (page === 'penaltis') renderPenaltis();
   if (page === 'periodizacao') renderPeriodizacao();
   if (page === 'relatorios') { updatePdfSelects(); updateCompSelect(); }
-  if (page === 'config') { renderConfigStatus(); _renderBackendStatus(); renderBackendCard(); loadClubMembers(); renderBackupHistory(); renderAdminPanel(); _syncRenderEstado(); }
+  if (page === 'config') { renderConfigStatus(); renderBackendCard(); loadClubMembers(); renderBackupHistory(); renderAdminPanel(); _syncRenderEstado(); }
   if (page === 'usuario') { loadUserPage(); }
   if (page === 'notificacoes') renderNotificacoes();
   if (page === 'central-relatorios') renderCentralRelatorios();
@@ -2073,6 +2090,21 @@ function avgPerformance(goalkeeperId) {
 // ═══════════════════════════════════════════════════════════
 function uid() { return Date.now() + Math.random().toString(36).slice(2, 7); }
 
+/* O app passou a oferecer só futsal. Uma ficha gravada antes disso pode ter
+   outra modalidade; sem esta função o <select> abriria em branco e salvar a
+   ficha trocaria a modalidade da atleta sem ninguém pedir. Aqui a opção
+   antiga volta à lista, marcada como tal, só enquanto essa ficha está
+   aberta. */
+function _garantirOpcaoModalidade(valor) {
+  const sel = document.getElementById('gk-modalidade');
+  if (!sel || !valor || valor === 'futsal') return;
+  if ([...sel.options].some(o => o.value === valor)) return;
+  const op = document.createElement('option');
+  op.value = valor;
+  op.textContent = (GKHUB_MODALIDADES[valor] || valor) + ' (cadastro antigo)';
+  sel.appendChild(op);
+}
+
 function openNovaGoleira() {
   editingId.goleira = null;
   currentFotoBase64 = '';
@@ -2141,6 +2173,7 @@ function editarGoleira(id) {
   document.getElementById('gk-equipe').value = g.equipe || '';
   document.getElementById('gk-categoria').value = g.categoria || '';
   document.getElementById('gk-naipe').value = g.naipe || '';
+  _garantirOpcaoModalidade(g.modalidade);
   document.getElementById('gk-modalidade').value = g.modalidade || 'futsal';
   document.getElementById('gk-pe').value = g.pe || '';
   document.getElementById('gk-mao').value = g.mao || '';
@@ -2476,16 +2509,17 @@ const SCOUT_LABELS = {
   futsal: { dad:'Defesas Altas Dir.', dae:'Defesas Altas Esq.', dbd:'Defesas Baixas Dir.', dbe:'Defesas Baixas Esq.', dc:'Defesa Central', d1x1:'Defesa 1×1', esq:'Esquadros', dmc:'Distribuição Mão Certa', dme:'Distribuição Mão Errada' },
   beach:  { dad:'Defesas Aéreas Dir.', dae:'Defesas Aéreas Esq.', dbd:'Defesas Rasteiras Dir.', dbe:'Defesas Rasteiras Esq.', dc:'Defesa Aérea Central', d1x1:'Defesa 1×1', esq:'Voleio / Bicicleta', dmc:'Arremesso (mão) Certo', dme:'Arremesso (mão) Errado' },
 };
-function scoutApplyModalidade() {
-  const mod = document.getElementById('s-modalidade')?.value === 'beach' ? 'beach' : 'futsal';
-  const map = SCOUT_LABELS[mod];
+// Os rótulos seguem a modalidade da GOLEIRA, não um seletor na tela: o
+// seletor saiu quando o app passou a oferecer só futsal, e cadastro antigo
+// de beach soccer continua sendo lido corretamente.
+function scoutApplyModalidade(mod) {
+  const map = SCOUT_LABELS[mod === 'beach' ? 'beach' : 'futsal'];
   Object.keys(map).forEach(f => { const el = document.getElementById('lbl-' + f); if (el) el.textContent = map[f]; });
 }
 function scoutSyncModalidadeFromGk() {
   const gkId = document.getElementById('scout-goleira')?.value;
   const g = gkId && DB.goleiras.find(x => x.id === gkId);
-  const sel = document.getElementById('s-modalidade');
-  if (sel) { sel.value = (g && g.modalidade === 'beach') ? 'beach' : 'futsal'; scoutApplyModalidade(); }
+  scoutApplyModalidade(g && g.modalidade);
 }
 function atualizarNotaPreview() {
   const fields = ['dad','dae','dbd','dbe','dc','d1x1','esq','gda','gfa','gpe','gfl','tchmed','tc1x1','tchala','tchst','dpc','dpe','dmc','dme','int','pose','posd','sai'];
@@ -6502,13 +6536,6 @@ function _vazioHeatmap(vazio) {
 
 function renderHeatmap() {
   populateHmFilters();
-  // Segue a modalidade da goleira selecionada (a menos que o usuário escolha manualmente)
-  const _gkId = document.getElementById('heatmap-gk')?.value;
-  const _sel = document.getElementById('hm-modalidade');
-  if (_sel && _gkId && !_hmModManual) {
-    const _g = DB.goleiras.find(x => x.id === _gkId);
-    if (_g) _sel.value = (_g.modalidade === 'beach') ? 'beach' : 'futsal';
-  }
   const scouts = aggScoutsHeatmap();
   const sum = k => scouts.reduce((a,s)=>a+(+s[k]||0),0);
   // Sem scout nenhum, o heatmap desenha três quadras zeradas e um monte de
@@ -6650,10 +6677,14 @@ function renderDistribChart(scouts) {
     </div>`;
   }).join('<hr style="border-color:var(--border);margin:4px 0 16px;">');
 }
-function _hmModalidade() { return document.getElementById('hm-modalidade')?.value === 'beach' ? 'beach' : 'futsal'; }
-let _hmModManual = false;
-function hmModalidadeChange() { _hmModManual = true; renderHeatmap(); }
-function hmGkChange() { _hmModManual = false; hmFilterChange(); } // ao trocar de goleira, volta a seguir a modalidade dela
+// Sem seletor na tela: a modalidade vem da ficha da goleira escolhida. Só
+// cadastro antigo pode devolver 'beach' — novo cadastro é sempre futsal.
+function _hmModalidade() {
+  const id = document.getElementById('heatmap-gk')?.value;
+  const g = id ? DB.goleiras.find(x => x.id === id) : null;
+  return (g && g.modalidade === 'beach') ? 'beach' : 'futsal';
+}
+function hmGkChange() { hmFilterChange(); }
 function drawCourt(id, grid, rgb, bands) {
   const court = document.getElementById(id);
   if (!court) return;
@@ -7631,21 +7662,10 @@ function mcRenderButtons() {
   const sg = document.getElementById('mc-dist-grid'); if (sg) sg.innerHTML = build(cfg.dist, 'mc-btn-dist');
   const og = document.getElementById('mc-out-grid'); if (og) og.innerHTML = build(cfg.out, 'mc-btn-out');
   const dt = document.getElementById('mc-dist-title'); if (dt) dt.textContent = cfg.distTitle;
-  const fb = document.getElementById('mc-mod-futsal'), bb = document.getElementById('mc-mod-beach');
-  if (fb && bb) {
-    const on = 'var(--card)', onc = 'var(--text)';
-    fb.style.background = _mcMod === 'futsal' ? on : 'none'; fb.style.color = _mcMod === 'futsal' ? onc : 'var(--muted)';
-    bb.style.background = _mcMod === 'beach' ? on : 'none'; bb.style.color = _mcMod === 'beach' ? onc : 'var(--muted)';
-  }
 }
-function mcSetModalidade(m) {
-  _mcMod = (m === 'beach') ? 'beach' : 'futsal';
-  // Evita exibir um período inexistente ao trocar de modalidade (ex.: 3º tempo no futsal).
-  const _n = _mcPeriods().n;
-  if (mcPeriodo > _n) mcPeriodo = _n;
-  mcRenderButtons();
-  _mcRefreshPeriodUI();
-}
+// Não há mais seletor de modalidade no Match Center: a modalidade vem da
+// ficha da goleira (ver mcIniciar). O código de beach soccer continua aqui
+// só para ler cadastro antigo — não dá para criar um novo.
 
 // Regras de tempo por modalidade: Futsal = 2 tempos de 20 min; Beach = 3 períodos de 12 min
 function _mcPeriods() { return _mcMod === 'beach' ? { n: 3, sec: 720, lbl: 'Período' } : { n: 2, sec: 1200, lbl: 'Tempo' }; }
@@ -11464,172 +11484,28 @@ async function authLogin() {
     _loginBusy = false;
     return;
   }
-  if (btn) { btn.disabled = true; btn.textContent = 'Entrando…'; }
 
-  // Depois de alguns segundos sem resposta, explica a demora em vez de
-  // deixar o treinador olhando para "Entrando…" achando que travou.
-  const _avisoAcordando = setTimeout(() => {
-    if (btn) btn.textContent = 'Acordando o servidor…';
-  }, 6000);
-
-  try {
-    const result = await apiLogin(email, pass);
-    if (result) {
-      localStorage.setItem('gkhub_backend_email', email);
-      _loggedUser   = result.user?.name || email;
-      _sessionToken = result.accessToken;
-      localStorage.setItem(_AUTH_SESSION, JSON.stringify({
-        user: _loggedUser, token: _sessionToken,
-        expiresAt: Date.now() + 86400000,
-        isBackend: true,
-      }));
-      document.getElementById('auth-overlay').classList.add('hidden');
-      _updateSidebarUser();
-      await _afterLoginLoadClubs();
-    } else {
-      errEl.textContent = 'Email ou senha incorretos.';
-      errEl.style.display = 'block';
-      document.getElementById('auth-pass').value = '';
-    }
-  } catch(e) {
-    // Culpa do servidor não vira culpa do treinador. A mensagem diz o que
-    // houve e o que fazer, em vez de mandar conferir uma senha que está certa.
-    if (e && e.servidorForaDoAr) {
-      errEl.textContent = e.demorou
-        ? 'O servidor demorou demais para responder. Ele hiberna quando fica sem uso e pode levar até um minuto para acordar — tente de novo em instantes. Sua senha não é o problema.'
-        : 'Não foi possível falar com o servidor agora. Tente de novo em instantes; sua senha não é o problema.';
-    } else {
-      errEl.textContent = 'Erro de conexão com o servidor. Verifique sua internet.';
-    }
-    errEl.style.display = 'block';
-  } finally {
-    if (btn) { btn.disabled = false; btn.textContent = 'Entrar'; }
-    clearTimeout(_avisoAcordando);
-    _loginBusy = false;
-  }
-}
-
-/* ── Post-login: load clubs and show selector or go directly ── */
-async function _afterLoginLoadClubs() {
-  let _wsOk = false;
-  try {
-    const workspaces = await api.get('/teams/my-workspaces');
-    _workspaces = Array.isArray(workspaces) ? workspaces : (workspaces?.data || []);
-    _wsOk = true;
-  } catch(e) { _workspaces = []; }
-
-  // Limpa clube "fantasma" salvo de um backend anterior (ex.: troca de host):
-  // se o clube ativo não existe mais na lista real, esquece-o.
-  if (_wsOk && _activeWorkspaceId && !_workspaces.some(w => w.teamId === _activeWorkspaceId)) {
-    _activeWorkspaceId = null;
-    try { localStorage.removeItem('gkhub_active_workspace'); } catch(e){}
-  }
-
-  if (_workspaces.length === 0) {
-    // No clubs — go to dashboard directly
-    navigate('dashboard');
-    toast('Bem-vindo! Nenhum clube vinculado ainda.', 'info');
-  } else if (_workspaces.length === 1) {
-    // Single club — auto-select
-    _setActiveWorkspace(_workspaces[0].teamId, _workspaces[0].teamName);
-    navigate('dashboard');
-  } else {
-    // Multiple clubs — show selector
-    showClubSelector();
-  }
-}
-
-function showClubSelector() {
-  if (!_workspaces.length) {
-    // Load first
-    api.get('/teams/my-workspaces').then(data => {
-      _workspaces = Array.isArray(data) ? data : (data?.data || []);
-      _renderClubSelector();
-    }).catch(() => { navigate('dashboard'); });
-    return;
-  }
-  _renderClubSelector();
-}
-
-function _renderClubSelector() {
-  const overlay = document.getElementById('club-selector-overlay');
-  const list    = document.getElementById('club-selector-list');
-  if (!overlay || !list) return;
-  const roleLabel = { admin:'Administrador', coach:'Preparador', viewer:'Visualizador' };
-  list.innerHTML = _workspaces.map(w => `
-    <button onclick="switchWorkspace('${_esc(w.teamId)}','${_esc(w.teamName)}')"
-      style="width:100%;text-align:left;padding:16px 18px;background:var(--card);
-             border:1px solid ${_activeWorkspaceId===w.teamId?'var(--primary)':'var(--border)'};
-             border-radius:var(--radius);cursor:pointer;transition:border-color .2s;
-             display:flex;align-items:center;gap:14px;">
-      <div style="width:42px;height:42px;border-radius:10px;background:var(--primary-g);
-                  display:flex;align-items:center;justify-content:center;
-                  font-size:18px;font-weight:800;color:#fff;flex-shrink:0;">
-        ${_esc(w.teamName[0].toUpperCase())}
-      </div>
-      <div style="flex:1;">
-        <div style="font-weight:700;font-size:15px;">${_esc(w.teamName)}</div>
-        <div style="font-size:12px;color:var(--muted);margin-top:2px;">${roleLabel[w.role]||w.role}</div>
-      </div>
-      <svg viewBox="0 0 24 24" fill="none" stroke="var(--muted)" stroke-width="2" width="16" height="16"><polyline points="9 18 15 12 9 6"/></svg>
-    </button>`).join('');
-  // Create options
-  list.innerHTML += `
-    <button onclick="createWorkspace('Clube')"
-      style="width:100%;text-align:left;padding:14px 18px;background:transparent;
-             border:1px dashed var(--border);border-radius:var(--radius);cursor:pointer;
-             display:flex;align-items:center;gap:14px;color:var(--text);">
-      <div style="width:42px;height:42px;border-radius:10px;border:1px dashed var(--muted);
-                  display:flex;align-items:center;justify-content:center;font-size:22px;color:var(--muted);flex-shrink:0;">+</div>
-      <div style="font-weight:700;font-size:15px;">Criar clube</div>
-    </button>
-    <button onclick="createWorkspace('Seleção')"
-      style="width:100%;text-align:left;padding:14px 18px;background:transparent;
-             border:1px dashed var(--border);border-radius:var(--radius);cursor:pointer;
-             display:flex;align-items:center;gap:14px;color:var(--text);">
-      <div style="width:42px;height:42px;border-radius:10px;border:1px dashed var(--muted);
-                  display:flex;align-items:center;justify-content:center;font-size:20px;flex-shrink:0;">🏆</div>
-      <div style="font-weight:700;font-size:15px;">Criar seleção</div>
-    </button>`;
-  overlay.style.display = 'flex';
-}
-
-/* Creates a club or national team for the current user, then switches to it. */
-async function createWorkspace(category) {
-  const label = category === 'Seleção' ? 'seleção' : 'clube';
-  const name = (prompt('Nome do(a) ' + label + ':') || '').trim();
-  if (!name) return;
-  try {
-    toast('Criando ' + label + '…', 'info');
-    const result = await api.post('/teams/mine', { name, category });
-    const team = (result && result.data) ? result.data : result;
-    const teamId = team && (team.id || team.teamId);
-    if (!teamId) throw new Error('no team id');
-    await switchWorkspace(teamId, name);
-  } catch (e) {
-    toast('Não foi possível criar. Tente novamente.', 'error');
-  }
-}
-
-function _setActiveWorkspace(teamId, teamName) {
-  _activeWorkspaceId = teamId;
-  localStorage.setItem('gkhub_active_workspace', JSON.stringify({ teamId, teamName }));
-  document.getElementById('sidebar-club-name').textContent = teamName;
-  document.getElementById('sidebar-club-sub').textContent = 'GK Hub';
-  document.getElementById('club-selector-overlay').style.display = 'none';
+  // Não há mais login de servidor. Antes daqui saía uma chamada ao backend
+  // que hibernava: o treinador esperava até 75 segundos para, no fim, ler
+  // "email ou senha incorretos". Agora o app diz na hora o que fazer.
+  errEl.textContent = _contaLocal()
+    ? 'Usuário ou senha não conferem.'
+    : 'Nenhuma conta criada neste aparelho. Use "Entrar com Google" ou "Cadastrar agora".';
+  errEl.style.display = 'block';
+  const _pw = document.getElementById('auth-pass'); if (_pw) _pw.value = '';
+  _loginBusy = false;
 }
 
 function authLogout() {
   _loggedUser   = null;
   _sessionToken = null;
   _activeWorkspaceId = null;
-  _workspaces = [];
   localStorage.removeItem(_AUTH_SESSION);
-  localStorage.removeItem(_API_TOKEN_KEY);
+  // Restos do antigo servidor central: só são apagados, nunca gravados.
+  localStorage.removeItem('gkhub_api_token');
   localStorage.removeItem('gkhub_backend_email');
   localStorage.removeItem('gkhub_active_workspace');
   document.getElementById('auth-overlay').classList.remove('hidden');
-  document.getElementById('club-selector-overlay').style.display = 'none';
   if (document.getElementById('auth-email')) document.getElementById('auth-email').value = '';
   if (document.getElementById('auth-pass'))  document.getElementById('auth-pass').value  = '';
   document.getElementById('auth-err').style.display = 'none';
@@ -11648,11 +11524,11 @@ function authLogout() {
    porta, não um cofre. A tela diz isso. Quem precisa de conta verificada
    usa o Google; quem não tem (ou não quer) Google, entra por aqui.         */
 const _CONTA_KEY = 'gkhub_conta_local';
+// Só futsal por enquanto. As outras modalidades voltam quando tiverem
+// referência própria calibrada — oferecer um rótulo sem referência atrás
+// dele só produziria nota automática calculada com o parâmetro errado.
 const MODALIDADES = [
   { v: 'futsal', rot: 'Futsal' },
-  { v: 'beach',  rot: 'Beach Soccer' },
-  { v: 'campo',  rot: 'Futebol de campo' },
-  { v: 'society', rot: 'Society' },
 ];
 
 // Senha: letras E números, 8+. Checada no mesmo lugar em que é usada, para
@@ -11837,74 +11713,13 @@ function _regPopularModalidades() {
   });
 }
 
-/* ── Workspace Switcher ──────────────────────────────── */
-let _workspaces = [];
+/* ── Clube ativo ─────────────────────────────────────────────────────
+   Sobrou do tempo em que um servidor central guardava vários "workspaces"
+   por usuário. Hoje o clube é definido pelo CÓDIGO DO CLUBE (ver
+   _cloudClubKey) e um aparelho atende um clube de cada vez; a troca de
+   clube se faz pelo código, em Config → Acesso ao clube. A variável
+   continua aqui só para ler o nome salvo por uma instalação antiga. */
 let _activeWorkspaceId = null;
-
-function toggleWorkspaceMenu() {
-  const menu = document.getElementById('workspace-menu');
-  const isOpen = menu.style.display === 'block';
-  menu.style.display = isOpen ? 'none' : 'block';
-  if (!isOpen) loadWorkspaces();
-}
-
-async function loadWorkspaces() {
-  const token = _apiToken();
-  if (!token) return;
-  try {
-    const data = await api.get('/teams/my-workspaces');
-    _workspaces = Array.isArray(data) ? data : (data.data || []);
-    const list = document.getElementById('workspace-list');
-    if (!_workspaces.length) {
-      list.innerHTML = '<div style="padding:6px 8px;font-size:12px;color:var(--muted);">Nenhum workspace encontrado</div>';
-      return;
-    }
-    list.innerHTML = _workspaces.map(w => `
-      <button onclick="switchWorkspace('${_esc(w.teamId)}','${_esc(w.teamName)}')"
-        style="width:100%;text-align:left;padding:7px 8px;font-size:12px;border-radius:6px;
-               background:${_activeWorkspaceId===w.teamId?'rgba(59,130,246,.12)':'none'};
-               border:none;cursor:pointer;color:var(--text);display:flex;align-items:center;gap:6px;">
-        <span style="width:6px;height:6px;border-radius:50%;background:${_activeWorkspaceId===w.teamId?'var(--primary)':'var(--muted)'};flex-shrink:0;"></span>
-        <span style="flex:1;">${_esc(w.teamName)}</span>
-        <span style="font-size:11px;color:var(--muted);">${_esc(w.role)}</span>
-      </button>`).join('');
-    document.getElementById('workspace-switcher').style.display = 'block';
-  } catch(e) { /* API not available or user has no memberships */ }
-}
-
-async function switchWorkspace(teamId, teamName) {
-  const menu = document.getElementById('workspace-menu');
-  if (menu) menu.style.display = 'none';
-  const overlay = document.getElementById('club-selector-overlay');
-
-  // Same team — just set it locally, no reload needed.
-  if (teamId === _activeWorkspaceId) {
-    _activeWorkspaceId = teamId;
-    localStorage.setItem('gkhub_active_workspace', JSON.stringify({ teamId, teamName }));
-    const nameEl = document.getElementById('workspace-name');
-    if (nameEl) nameEl.textContent = teamName;
-    if (overlay) overlay.style.display = 'none';
-    navigate('dashboard');
-    return;
-  }
-
-  // Different team — ask the backend for a token scoped to it, then hard-reload
-  // so every screen (goalkeepers, matches, training, …) shows that team's data.
-  try {
-    toast('Trocando de clube…', 'info');
-    const result = await api.post('/auth/switch-team', { teamId });
-    const payload = (result && result.data) ? result.data : (result || {});
-    const newToken = payload.accessToken || payload.access_token
-      || (result && (result.accessToken || result.access_token));
-    if (!newToken) throw new Error('no token');
-    localStorage.setItem(_API_TOKEN_KEY, newToken);
-    localStorage.setItem('gkhub_active_workspace', JSON.stringify({ teamId, teamName }));
-    if (overlay) overlay.style.display = 'none';
-    location.reload();
-  } catch (e) {
-    toast('Não foi possível trocar de clube. Tente novamente.', 'error');
-  }
-}
 
 
 /* ── Club Members ────────────────────────────────────── */
@@ -12056,37 +11871,11 @@ async function loadClubMembers() {
     '</div>';
 }
 
-function closeAddMemberModal() {
-  document.getElementById('add-member-modal').style.display = 'none';
-}
+// Convite de membro por e-mail saiu junto com o servidor central: quem
+// libera acesso hoje é o dono do clube, pela nuvem (aprovarMembro /
+// revogarMembro, acima), usando o código do clube.
 
-async function submitAddMember() {
-  const email = document.getElementById('add-member-email').value.trim();
-  const role  = document.getElementById('add-member-role').value;
-  const errEl = document.getElementById('add-member-err');
-  if (!email) { errEl.textContent='Informe o email.'; errEl.style.display='block'; return; }
-  if (!_activeWorkspaceId) { errEl.textContent='Selecione um workspace primeiro.'; errEl.style.display='block'; return; }
-  try {
-    await api.post('/teams/' + _activeWorkspaceId + '/members', { email, role });
-    closeAddMemberModal();
-    loadClubMembers();
-    toast('Membro adicionado com sucesso!', 'success');
-  } catch(e) {
-    errEl.textContent = e.message || 'Erro ao adicionar membro.';
-    errEl.style.display = 'block';
-  }
-}
 
-async function removeMember(userId) {
-  if (!confirm('Remover este membro do clube?')) return;
-  try {
-    await api.delete('/teams/' + _activeWorkspaceId + '/members/' + userId);
-    loadClubMembers();
-    toast('Membro removido.', 'info');
-  } catch(e) {
-    toast('Erro ao remover membro.', 'error');
-  }
-}
 
 
 // ═══════════════════════════════════════════════════════════
@@ -13089,14 +12878,11 @@ function openTpSessionForm() {
   openModal('tp-session-modal');
 }
 
-// Mensagem de erro clara para o módulo Treinos+ (que salva no backend):
-// distingue sessão expirada (401/403) de servidor indisponível/conexão.
+// Treinos+ grava no aparelho. Se falhar aqui, o problema é local (espaço
+// ou navegador bloqueando gravação), não "o servidor está acordando".
 function _tpSaveErr(e, noun) {
-  const s = String((e && e.message) || '');
-  if (/\b40[13]\b/.test(s) || !_apiToken()) {
-    return 'Sessão do servidor expirada. Reconecte em Config. do Clube → Backend e tente de novo.';
-  }
-  return 'Não foi possível salvar ' + (noun || '') + '. O servidor pode estar iniciando — tente de novo em ~30s.';
+  return 'Não foi possível salvar ' + (noun || '') + ' neste aparelho. '
+       + 'Pode ser falta de espaço — exporte um backup e tente de novo.';
 }
 
 /* ── Treinos+ OFFLINE (fila local + sincronização automática) ─────────
@@ -13718,83 +13504,74 @@ async function tpExportPdf() {
   toast('PDF gerado!', 'success');
 }
 
-// ── Backend API Client ────────────────────────────────────────
-// URL do backend. Pode ser trocada sem novo deploy do app: basta definir
-// localStorage 'gkhub_api_url' (ex.: ao migrar o backend para outro host).
-const _API_URL_DEFAULT = 'https://gkhub-backend.onrender.com/api/v1';
-// Função de IA (Cloudflare Worker) — padrão para todos os aparelhos. Pode ser
-// trocada com setAiUrl('...'). A IA só responde de fato quando a chave da
-// Gemini estiver configurada no worker (senão, cai no modo regras).
+/* ── Onde o app fala com o mundo ───────────────────────────────────────
+   Sobraram DUAS coisas, e nenhuma delas é um servidor do GK Hub:
+
+     1. Firebase  — sincronização e backup do clube (ver rtdb*).
+     2. IA        — uma mini-função na Cloudflare que chama a Gemini.
+
+   O servidor central (Render) saiu. Ele hibernava, demorava ~50 s para
+   acordar e nada essencial dependia dele: os Treinos+ são locais, os
+   dados são locais + Firebase. O que ele ainda fazia era atrasar telas e
+   produzir erro quando estava fora do ar.
+
+   A IA é OPCIONAL em dois sentidos: dá para desligar no botão (Config →
+   Inteligência artificial) e, desligada ou fora do ar, cada tela que a
+   usa cai no modo de regras, que é determinístico e não inventa número. */
 const _AI_URL_DEFAULT = 'https://snowy-moon-21c7gkhubai.pedro03376.workers.dev';
-const _API_URL = (function () {
-  try { return (localStorage.getItem('gkhub_api_url') || '').trim() || _API_URL_DEFAULT; }
-  catch (e) { return _API_URL_DEFAULT; }
-})();
-// Helper para apontar o app a um novo backend (use no Console do navegador):
-//   setBackendUrl('https://SEU-APP.onrender.com/api/v1')
-function setBackendUrl(url) {
-  url = String(url || '').trim().replace(/\/+$/, '');
-  if (!url) { try { localStorage.removeItem('gkhub_api_url'); } catch (e) {} toast('Backend voltou ao padrão. Recarregando…', 'info'); }
-  else { if (!/\/api\/v1$/.test(url)) url += '/api/v1'; try { localStorage.setItem('gkhub_api_url', url); } catch (e) {} toast('Backend definido. Recarregando…', 'success'); }
-  setTimeout(() => location.reload(), 900);
+const _AI_OFF_KEY = 'gkhub_ia_off';
+
+function _aiLigada() {
+  if (!_AI_URL_DEFAULT) return false;
+  try { return localStorage.getItem(_AI_OFF_KEY) !== '1'; } catch (e) { return true; }
+}
+function toggleIA() {
+  const novo = _aiLigada() ? '1' : '0';
+  try { localStorage.setItem(_AI_OFF_KEY, novo); } catch (e) {}
+  try { logAudit('Config', 'IA ' + (novo === '1' ? 'desligada' : 'ligada')); } catch (e) {}
+  toast(novo === '1' ? 'IA desligada. As análises passam a usar só as regras.' : 'IA ligada.', 'info');
+  renderBackendCard();
 }
 
-// Aponta a IA para a mini-função (Cloudflare Worker). Use no Console:
-//   setAiUrl('https://gkhub-ai.SEU-SUBDOMINIO.workers.dev')
-function setAiUrl(url) {
-  url = String(url || '').trim().replace(/\/+$/, '');
-  try {
-    if (!url) { localStorage.removeItem('gkhub_ai_url'); toast('IA voltou ao padrão (heurística).', 'info'); }
-    else { localStorage.setItem('gkhub_ai_url', url); toast('IA conectada à sua função.', 'success'); }
-  } catch (e) {}
-}
-
-// "Acorda" o backend grátis (o Render hiberna após ~15 min). Um ping leve no
-// /health ao abrir o app / voltar a ficar online reduz o cold start quando o
-// usuário chega nos Treinos. Best-effort e no máximo 1x por minuto.
-let _wakeTs = 0;
-
-// Troca o token do Firebase por um JWT do backend. Com novas tentativas para
-// sobreviver ao "cold start" do servidor grátis (a 1ª chamada pode falhar
-// enquanto ele acorda). Retorna true se conseguiu um token.
-
-// Garante que há um token do backend: se faltar mas o usuário está logado no
-// Google, refaz a troca (recupera de uma falha de login por cold start).
-let _ensuringToken = false;
-
-// Cartão de status na tela de Config. O app não depende mais de um servidor
-// central: dados e Treinos+ ficam no aparelho + Firebase; a IA é opcional.
+// Cartão único na tela de Config: onde ficam os dados e se a IA está ligada.
 async function renderBackendCard() {
   const el = document.getElementById('backend-card-body');
   if (!el) return;
-  let aiOn = !!(typeof _AI_URL_DEFAULT !== 'undefined' && _AI_URL_DEFAULT);
-  try { const v = (localStorage.getItem('gkhub_ai_url') || '').trim(); if (v) aiOn = true; } catch (e) {}
+  const ia = _aiLigada();
   el.innerHTML =
-    '<div style="display:flex;align-items:center;gap:8px;font-size:14px;font-weight:700;color:var(--success);">' +
-      '<span style="width:9px;height:9px;border-radius:50%;background:var(--success);display:inline-block;"></span> Local + Nuvem (Firebase)' +
+    '<div style="display:flex;align-items:center;gap:8px;font-size:14px;font-weight:700;">' +
+      '<span style="width:9px;height:9px;border-radius:50%;background:var(--success);display:inline-block;"></span>' +
+      'Aparelho + nuvem do clube' +
     '</div>' +
     '<div style="font-size:12px;color:var(--muted);margin-top:6px;line-height:1.6;">' +
-      'Seus dados e os <strong>Treinos+</strong> ficam salvos no aparelho e sincronizam pela nuvem. ' +
-      'Não é preciso servidor central — funciona offline e não trava.' +
+      'Tudo é salvo primeiro neste aparelho e sincronizado para a nuvem do clube. ' +
+      'Não existe servidor do GK Hub no meio: o app abre e funciona sem internet.' +
     '</div>' +
-    '<div style="font-size:13px;margin-top:10px;display:flex;align-items:center;gap:8px;">' +
-      '<span style="width:9px;height:9px;border-radius:50%;background:' + (aiOn ? 'var(--success)' : 'var(--muted)') + ';display:inline-block;"></span>' +
-      'IA: ' + (aiOn ? '<strong>conectada (Gemini)</strong>' : 'modo regras (heurística)') +
+    '<div style="border-top:1px solid var(--border);margin:14px 0 0;padding-top:12px;' +
+         'display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">' +
+      '<div>' +
+        '<div style="font-size:13px;font-weight:700;display:flex;align-items:center;gap:8px;">' +
+          '<span style="width:9px;height:9px;border-radius:50%;background:' + (ia ? 'var(--success)' : 'var(--muted)') + ';display:inline-block;"></span>' +
+          'Inteligência artificial: ' + (ia ? 'ligada' : 'desligada') +
+        '</div>' +
+        '<div style="font-size:12px;color:var(--muted);margin-top:4px;max-width:420px;line-height:1.6;">' +
+          (ia
+            ? 'Usada para escrever comentários e sugerir objetivos. Os números vêm sempre do scout — a IA não calcula estatística.'
+            : 'As análises usam só as regras do app. Nada é enviado para fora.') +
+        '</div>' +
+      '</div>' +
+      '<button class="btn btn-secondary btn-sm" onclick="toggleIA()">' + (ia ? 'Desligar' : 'Ligar') + '</button>' +
     '</div>';
 }
-const _API_TOKEN_KEY = 'gkhub_api_token';
-
-function _apiToken() { return localStorage.getItem(_API_TOKEN_KEY); }
 
 async function apiRequest(method, path, body) {
   // Treinos+ agora é 100% local (aparelho + Firebase) — sem backend.
   if (path.indexOf('/training-plus') === 0) return _tpLocalApi(method, path, body);
-  // IA: vai para a mini-função (Cloudflare Worker) se configurada; senão, o
-  // chamador cai no modo heurístico.
+  // IA: vai para a mini-função (Cloudflare Worker). Desligada ou fora do
+  // ar, quem chamou cai no modo de regras.
   if (path.indexOf('/ai-analysis') === 0) {
-    let base = _AI_URL_DEFAULT;
-    try { base = (localStorage.getItem('gkhub_ai_url') || '').trim() || _AI_URL_DEFAULT; } catch (e) {}
-    if (!base) throw new Error('AI no-url');
+    if (!_aiLigada()) throw new Error('IA desligada');
+    const base = _AI_URL_DEFAULT;
     const res = await fetch(base.replace(/\/+$/, '') + path.replace('/ai-analysis', ''), {
       method, headers: { 'Content-Type': 'application/json' },
       ...(body ? { body: JSON.stringify(body) } : {}),
@@ -13805,17 +13582,10 @@ async function apiRequest(method, path, body) {
     }
     return res.json();
   }
-  const token = _apiToken();
-  const res = await fetch(_API_URL + path, {
-    method,
-    headers: {
-      'Content-Type': 'application/json',
-      ...(token ? { Authorization: 'Bearer ' + token } : {}),
-    },
-    ...(body ? { body: JSON.stringify(body) } : {}),
-  });
-  if (!res.ok) throw new Error('API ' + res.status + ' ' + path);
-  return res.json();
+  // Não há mais servidor central. Qualquer outro caminho é código antigo:
+  // falha na hora, em vez de abrir uma conexão para um host que hiberna e
+  // deixar a tela parada por quase um minuto.
+  throw new Error('Sem servidor central: ' + path);
 }
 
 const api = {
@@ -13825,130 +13595,17 @@ const api = {
   delete: (path)       => apiRequest('DELETE', path),
 };
 
-/* ── ESPELHO POSTGRES (Fase 1 — piloto de goleiros) ─────────────────
-   Copia cada goleiro salvo para o backend (fonte da verdade durável),
-   SEM mexer no fluxo atual: o Firebase continua principal.
-   - DESLIGADO por padrão. Ligue com localStorage 'gkhub_pg_mirror' = '1'.
-   - Best-effort: qualquer falha é silenciosa e nunca trava o app.
-   - Idempotente no servidor (create-or-update por externalId+teamId),
-     então não gera duplicatas.
-   ------------------------------------------------------------------ */
-function _pgMirrorOn() {
-  try { return localStorage.getItem('gkhub_pg_mirror') === '1'; } catch (e) { return false; }
-}
-function _pgNum(v, min, max) {
-  const n = parseFloat(v);
-  if (!isFinite(n) || n < min || n > max) return undefined;
-  return n;
-}
-function _pgMirrorGoleira(g) {
-  // Só espelha se: ligado, conectado ao backend (token), com clube do backend
-  // e com os campos mínimos exigidos (nome, nascimento, categoria).
-  if (!_pgMirrorOn() || !g) return;
-  if (typeof _apiToken !== 'function' || !_apiToken()) return;
-  const teamId = (typeof _activeWorkspaceId !== 'undefined' && _activeWorkspaceId) ? _activeWorkspaceId : null;
-  if (!teamId) return;
-  if (!g.nome || !g.nasc || !g.categoria) return;
+/* O espelho em Postgres saiu junto com o servidor central. Ele copiava
+   cada goleiro salvo para o backend como "fonte da verdade durável"; esse
+   backend não está mais no caminho do app, e um espelho que nunca espelha
+   é só código para alguém confiar daqui a um ano. A fonte da verdade é o
+   aparelho + Firebase, e a cópia de segurança é a de verdade: Clube →
+   Backup. A chamada continua existindo porque salvarGoleira() a invoca. */
+function _pgMirrorGoleira() { /* sem servidor central */ }
 
-  const hand = g.mao === 'Esquerda' ? 'left' : g.mao === 'Direita' ? 'right' : undefined;
-  const foot = g.pe === 'Esquerdo' ? 'left' : (g.pe === 'Direito' || g.pe === 'Ambidestro') ? 'right' : undefined;
-  const payload = {
-    externalId: String(g.id),
-    teamId,
-    name: String(g.nome).slice(0, 100),
-    birthDate: g.nasc,
-    category: String(g.categoria).slice(0, 50),
-    height: _pgNum(g.altura, 100, 230),
-    weight: _pgNum(g.peso, 30, 200),
-    jerseyNumber: _pgNum(g.num, 1, 99),
-    dominantHand: hand,
-    dominantFoot: foot,
-    observations: g.obs || undefined,
-  };
-  Object.keys(payload).forEach(k => payload[k] === undefined && delete payload[k]);
-  // dispara e esquece — nunca bloqueia o salvamento local
-  try { api.post('/goalkeepers/sync', payload).catch(() => {}); } catch (e) { /* silencioso */ }
-}
-
-/* ── Backend Connect UI ──────────────────────────────── */
-function _renderBackendStatus() {
-  const token  = _apiToken();
-  const badge  = document.getElementById('backend-status-badge');
-  const info   = document.getElementById('backend-connected-info');
-  const form   = document.getElementById('backend-login-form');
-  if (!badge) return;
-  if (token) {
-    badge.textContent = 'Conectado';
-    badge.style.background = 'rgba(16,185,129,.12)';
-    badge.style.color = 'var(--success)';
-    if (info) info.style.display = 'block';
-    if (form) form.style.display = 'none';
-    const emailEl = document.getElementById('backend-logged-email');
-    if (emailEl) emailEl.textContent = localStorage.getItem('gkhub_backend_email') || '—';
-  } else {
-    badge.textContent = 'Desconectado';
-    badge.style.background = 'rgba(239,68,68,.12)';
-    badge.style.color = 'var(--error)';
-    if (info) info.style.display = 'none';
-    if (form) form.style.display = 'block';
-  }
-}
-
-
-function backendDisconnect() {
-  localStorage.removeItem(_API_TOKEN_KEY);
-  localStorage.removeItem('gkhub_backend_email');
-  localStorage.removeItem('gkhub_active_workspace');
-  document.getElementById('workspace-switcher').style.display = 'none';
-  _renderBackendStatus();
-  loadClubMembers();
-  toast('Backend desconectado.', 'info');
-}
-
-// Devolve os dados quando entra, null quando a credencial está REALMENTE
-// errada, e lança com `servidorForaDoAr` quando o problema é do servidor.
-// A distinção não é preciosismo: o backend hiberna no plano gratuito e
-// demora quase um minuto para acordar, devolvendo 502/503 nesse meio-tempo.
-// Antes, qualquer resposta diferente de 200 virava "email ou senha
-// incorretos" — o treinador lia que errou a senha, tentava de novo, e no
-// fim trocava uma senha que estava certa.
-async function apiLogin(email, password) {
-  let res;
-  try {
-    res = await fetch(_API_URL + '/auth/login', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email, password }),
-      // Sem isto o botão fica em "Entrando…" indefinidamente. 75s cobre o
-      // despertar medido (~52s) com folga.
-      signal: (typeof AbortSignal !== 'undefined' && AbortSignal.timeout)
-        ? AbortSignal.timeout(75000) : undefined,
-    });
-  } catch (e) {
-    const err = new Error(e && e.name === 'TimeoutError' ? 'tempo esgotado' : 'falha de rede');
-    err.servidorForaDoAr = true;
-    err.demorou = !!(e && e.name === 'TimeoutError');
-    throw err;
-  }
-  // Só 401/403 significam credencial errada. Todo o resto é o servidor.
-  if (res.status === 401 || res.status === 403) return null;
-  if (!res.ok) {
-    const err = new Error('servidor respondeu ' + res.status);
-    err.servidorForaDoAr = true;
-    throw err;
-  }
-  const data = await res.json();
-  const payload = data?.data || data || {};
-  // Backend returns snake_case access_token (wrapped in {data}); tolerate both.
-  const tok = payload.access_token || payload.accessToken
-    || data?.access_token || data?.accessToken;
-  if (tok) {
-    localStorage.setItem(_API_TOKEN_KEY, tok);
-    // Normalize so callers can read .accessToken regardless of source casing.
-    return { ...payload, accessToken: tok };
-  }
-  return null;
-}
+// O cartão "conectado / desconectado ao backend" saiu: mostrava o estado
+// de um servidor que o app não usa mais, e "Desconectado" em vermelho
+// assustava sem nada de errado estar acontecendo.
 
 
 // Anexa o token do Firebase (quando logado via Google) para que regras do
@@ -14430,7 +14087,25 @@ const BILLING = {
   pixTitular: 'Pedro Henrique L. de S.',
   pixBanco: 'Nubank',
   pixCidade: 'Lages',   // usado no QR (padrão do Banco Central exige a cidade)
-  _secret: 'gkhub-2026-assinatura',   // salt do checksum (fase pré-lançamento)
+
+  /* CHAVE PÚBLICA DE LICENÇA (ECDSA P-256, formato JWK).
+     ---------------------------------------------------------------
+     Esta chave só CONFERE assinatura; ela não assina nada. A chave que
+     assina fica num arquivo que só o dono do GK Hub tem, e nunca entra
+     neste repositório — é isso que faz "só o dono libera código" ser
+     verdade e não promessa.
+
+     O modelo anterior não tinha isso: o código era um checksum com um
+     salt escrito aqui mesmo. Como este arquivo é público (o app roda no
+     navegador de quem usa), qualquer pessoa que abrisse o código-fonte
+     podia gerar um código de licença anual válido em dois minutos.
+
+     Enquanto estiver vazia, o app aceita os códigos do formato antigo
+     para não deixar nenhum clube na mão — e avisa o dono, na tela de
+     assinatura, que a tranca ainda não está no lugar. Para instalar:
+     abra ferramentas/licenca.html, gere o par de chaves e cole aqui o
+     JWK público que a ferramenta mostrar.                              */
+  pubKeyJwk: null,
 };
 function _subDay(ts) { try { return new Date(ts).toISOString().slice(0, 10); } catch (e) { return ''; } }
 function _subGet() { const s = clubSettings(); return (s && s.sub) ? s.sub : null; }
@@ -14468,32 +14143,96 @@ function _subStatus() {
     plan: sub.plan, paidUntil: until, diasRest: Math.ceil((until - now) / 864e5), sub,
   };
 }
+/* ── Verificação do código de licença ─────────────────────────────────
+   Formato novo:  GKH2.<dados>.<assinatura>
+   <dados> é JSON em base64url: { p: 'anual'|'mensal', n: <nonce>,
+   c: <código do clube, opcional> }. <assinatura> é ECDSA P-256 sobre o
+   texto exato de <dados>, feita com a chave privada do dono.
+
+   Checar assinatura em vez de checksum muda quem pode criar um código:
+   com checksum, qualquer pessoa que lesse este arquivo; com assinatura,
+   só quem tem o arquivo da chave privada — que não está aqui.          */
+function _b64urlToBytes(s) {
+  s = String(s || '').replace(/-/g, '+').replace(/_/g, '/');
+  while (s.length % 4) s += '=';
+  const bin = atob(s);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+let _subPubKeyCache = null;
+async function _subPubKey() {
+  if (!BILLING.pubKeyJwk) return null;
+  if (_subPubKeyCache) return _subPubKeyCache;
+  _subPubKeyCache = await crypto.subtle.importKey(
+    'jwk', BILLING.pubKeyJwk, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['verify']);
+  return _subPubKeyCache;
+}
+function _subChaveInstalada() { return !!BILLING.pubKeyJwk; }
+
+// Lê o código novo e devolve { plan, nonce, clube } só se a assinatura
+// bater. Qualquer defeito vira null — nunca "aceita na dúvida".
+async function _subLerCodigoAssinado(code) {
+  const partes = String(code || '').trim().split('.');
+  if (partes.length !== 3 || partes[0] !== 'GKH2') return null;
+  const key = await _subPubKey();
+  if (!key) return null;
+  let ok = false;
+  try {
+    ok = await crypto.subtle.verify(
+      { name: 'ECDSA', hash: 'SHA-256' }, key,
+      _b64urlToBytes(partes[2]), new TextEncoder().encode(partes[1]));
+  } catch (e) { return null; }
+  if (!ok) return null;
+  let d;
+  try { d = JSON.parse(new TextDecoder().decode(_b64urlToBytes(partes[1]))); } catch (e) { return null; }
+  if (!d || (d.p !== 'anual' && d.p !== 'mensal') || !d.n) return null;
+  return { plan: d.p, nonce: String(d.n), clube: d.c ? String(d.c) : null };
+}
+
+// Formato antigo (checksum). Só vale enquanto a chave pública não foi
+// instalada: aposentar os dois de uma vez deixaria clubes sem ativar.
 function _subChecksum(planToken, nonce) {
-  const base = planToken + '|' + nonce + '|' + BILLING._secret;
+  const base = planToken + '|' + nonce + '|gkhub-2026-assinatura';
   let h = 0; for (let i = 0; i < base.length; i++) h = (h * 31 + base.charCodeAt(i)) >>> 0;
   return ('0' + (h % 1296).toString(36)).slice(-2).toUpperCase();
 }
-function _subGenCode(plan) {
-  const planToken = plan === 'anual' ? 'ANUAL' : 'MENSAL';
-  const nonce = (Date.now().toString(36) + Math.random().toString(36).slice(2, 6)).slice(-6).toUpperCase();
-  return 'GKH-' + planToken + '-' + nonce + '-' + _subChecksum(planToken, nonce);
+function _subLerCodigoAntigo(code) {
+  const c = String(code || '').trim().toUpperCase().replace(/\s+/g, '');
+  const m = c.match(/^GKH-(MENSAL|ANUAL)-([A-Z0-9]{4,8})-([A-Z0-9]{2})$/);
+  if (!m) return null;
+  if (_subChecksum(m[1], m[2]) !== m[3]) return null;
+  return { plan: m[1] === 'ANUAL' ? 'anual' : 'mensal', nonce: m[2], clube: null };
 }
-function _subApplyCode(raw) {
-  const code = String(raw || '').trim().toUpperCase().replace(/\s+/g, '');
-  const m = code.match(/^GKH-(MENSAL|ANUAL)-([A-Z0-9]{4,8})-([A-Z0-9]{2})$/);
-  if (!m) return { ok: false, msg: 'Código inválido. Confira e tente de novo.' };
-  const planToken = m[1], nonce = m[2], chk = m[3];
-  if (_subChecksum(planToken, nonce) !== chk) return { ok: false, msg: 'Código inválido. Confira e tente de novo.' };
+
+async function _subApplyCode(raw) {
+  const entrada = String(raw || '').trim();
+  if (!entrada) return { ok: false, msg: 'Cole o código de ativação.' };
+
+  let lido = await _subLerCodigoAssinado(entrada);
+  if (!lido && !_subChaveInstalada()) lido = _subLerCodigoAntigo(entrada);
+  if (!lido) return { ok: false, msg: 'Código inválido. Confira se copiou inteiro e tente de novo.' };
+
+  // Código emitido para um clube específico não serve em outro: é o que
+  // impede uma licença paga de circular entre clubes.
+  if (lido.clube) {
+    let meu = '';
+    try { meu = (typeof _cloudClubKey === 'function') ? _cloudClubKey() : ''; } catch (e) {}
+    if (lido.clube !== meu) {
+      return { ok: false, msg: 'Este código foi emitido para outro clube. Peça um código para o código do seu clube.' };
+    }
+  }
+
   const sub = _subGet() || _subInit();
   sub.usedCodes = sub.usedCodes || [];
-  if (sub.usedCodes.includes(nonce)) return { ok: false, msg: 'Este código já foi usado neste clube.' };
-  const months = planToken === 'ANUAL' ? 12 : 1;
+  if (sub.usedCodes.includes(lido.nonce)) return { ok: false, msg: 'Este código já foi usado neste clube.' };
+  const months = lido.plan === 'anual' ? 12 : 1;
   const d = new Date(Math.max(Date.now(), sub.paidUntil || 0));
   d.setMonth(d.getMonth() + months);
   sub.paidUntil = d.getTime();
-  sub.plan = planToken === 'ANUAL' ? 'anual' : 'mensal';
+  sub.plan = lido.plan;
   sub.activatedAt = Date.now();
-  sub.usedCodes.push(nonce);
+  sub.usedCodes.push(lido.nonce);
   _subSet(sub);
   try { logAudit('Assinatura', 'Ativou plano ' + sub.plan + ' até ' + _subDay(sub.paidUntil)); } catch (e) {}
   return { ok: true, plan: sub.plan, until: sub.paidUntil };
@@ -14605,14 +14344,20 @@ function _subBodyHTML(gate) {
          '</div>' +
        '</div>')
     : '<div style="font-size:12px;color:var(--warning);margin-top:6px;">Chave PIX ainda não configurada — fale com o suporte do GK Hub para pagar.</div>';
+  /* O gerador de código SAIU do app. Ele ficava atrás de um "só aparece
+     para o admin", mas o algoritmo estava no mesmo arquivo que todo
+     navegador baixa: esconder o botão não escondia a receita. Agora o
+     código é assinado por uma chave privada que mora fora daqui, e o
+     gerador é uma página separada que não vai para o ar. Este bloco só
+     lembra o dono disso — e avisa se a tranca ainda não foi instalada. */
   const adminBlock = (typeof _isAdmin === 'function' && _isAdmin())
-    ? ('<div style="margin-top:18px;border-top:1px dashed var(--border);padding-top:14px;">' +
-        '<div style="font-weight:700;font-size:13px;margin-bottom:8px;"><svg class=ic><use href=#i-key></use></svg> Admin — gerar código de ativação</div>' +
-        '<div style="display:flex;gap:8px;flex-wrap:wrap;">' +
-          '<button class="btn btn-secondary btn-sm" onclick="gerarCodigoAssinatura(\'mensal\')">Gerar Mensal</button>' +
-          '<button class="btn btn-secondary btn-sm" onclick="gerarCodigoAssinatura(\'anual\')">Gerar Anual</button>' +
-        '</div>' +
-        '<div id="sub-gen-out" style="margin-top:8px;"></div>' +
+    ? ('<div style="margin-top:18px;border-top:1px dashed var(--border);padding-top:14px;font-size:12px;color:var(--muted);line-height:1.6;">' +
+        '<div style="font-weight:700;font-size:13px;color:var(--text);margin-bottom:6px;"><svg class=ic><use href=#i-key></use></svg> Emissão de códigos</div>' +
+        (_subChaveInstalada()
+          ? 'Os códigos são gerados fora do app, em <code>ferramentas/licenca.html</code>, com a sua chave privada. Nenhum outro aparelho consegue emitir um código válido.'
+          : '<span style="color:var(--warning);font-weight:700;">A chave de licença ainda não foi instalada.</span> ' +
+            'Até lá o app aceita os códigos do formato antigo, cujo cálculo está visível no código-fonte público — ou seja, hoje qualquer pessoa consegue gerar um. ' +
+            'Abra <code>ferramentas/licenca.html</code>, gere o par de chaves e instale a pública.') +
       '</div>')
     : '';
   return (
@@ -14631,7 +14376,9 @@ function _subBodyHTML(gate) {
     '<div style="font-weight:700;font-size:13px;margin:16px 0 4px;">2) Informe o código de ativação</div>' +
     '<div style="font-size:12px;color:var(--muted);margin-bottom:8px;">Após o pagamento, envie o comprovante e você receberá um código. Cole aqui:</div>' +
     '<div style="display:flex;gap:8px;flex-wrap:wrap;">' +
-      '<input class="form-input" id="sub-code-input" placeholder="GKH-MENSAL-XXXXXX-XX" style="flex:1;min-width:200px;text-transform:uppercase;">' +
+      // sem text-transform: o código assinado diferencia maiúscula de
+      // minúscula, e forçar caixa alta na tela quebrava a colagem.
+      '<input class="form-input" id="sub-code-input" placeholder="Cole aqui o código que você recebeu" style="flex:1;min-width:200px;" spellcheck="false" autocapitalize="off" autocorrect="off">' +
       '<button class="btn btn-primary" onclick="aplicarCodigoAssinatura(' + (gate ? 'true' : 'false') + ')">Ativar</button>' +
     '</div>' +
     '<div id="sub-code-msg" style="font-size:12px;margin-top:8px;"></div>' +
@@ -14655,17 +14402,10 @@ function openSub(gate) {
 }
 function closeSub() { const ov = document.getElementById('sub-block'); if (ov && ov.dataset.gate !== '1') ov.style.display = 'none'; }
 function _subCopyPix() { try { navigator.clipboard.writeText(BILLING.pixKey || ''); toast('Chave PIX copiada!', 'success'); } catch (e) {} }
-function gerarCodigoAssinatura(plan) {
-  const code = _subGenCode(plan);
-  const out = document.getElementById('sub-gen-out');
-  if (out) out.innerHTML = '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;"><code style="background:var(--bg);padding:8px 12px;border-radius:8px;font-size:13px;">' + code + '</code>' +
-    '<button class="btn btn-secondary btn-sm" onclick="navigator.clipboard.writeText(\'' + code + '\');toast(\'Código copiado!\',\'success\')">Copiar</button></div>' +
-    '<div style="font-size:11px;color:var(--muted);margin-top:4px;">Envie este código ao clube (plano ' + (plan === 'anual' ? 'anual' : 'mensal') + ').</div>';
-}
-function aplicarCodigoAssinatura(gate) {
+async function aplicarCodigoAssinatura(gate) {
   const inp = document.getElementById('sub-code-input');
   const msg = document.getElementById('sub-code-msg');
-  const r = _subApplyCode(inp ? inp.value : '');
+  const r = await _subApplyCode(inp ? inp.value : '');
   if (!r.ok) { if (msg) { msg.style.color = 'var(--error)'; msg.textContent = '✕ ' + r.msg; } return; }
   if (msg) { msg.style.color = 'var(--success)'; msg.textContent = '✓ Plano ' + (r.plan === 'anual' ? 'anual' : 'mensal') + ' ativado até ' + formatDate(_subDay(r.until)) + '!'; }
   toast('Assinatura ativada!', 'success');
@@ -15367,14 +15107,9 @@ async function _subscribePush() {
     if (_fcmMessaging) {
       try {
         const token = await _fcmMessaging.getToken({ vapidKey: _VAPID_PUBLIC_KEY, serviceWorkerRegistration: sw });
-        if (token) {
-          localStorage.setItem('gkhub_fcm_token', token);
-          // Envia token para o backend (best-effort)
-          const session = _getSession();
-          if (session?.token) {
-            apiRequest('POST', '/notifications/subscribe', { token, platform: 'web' }).catch(() => {});
-          }
-        }
+        // O token fica no aparelho. Não há mais servidor central para
+        // recebê-lo; os avisos do app são gerados localmente.
+        if (token) localStorage.setItem('gkhub_fcm_token', token);
       } catch(e) { console.warn('[GKHub] FCM token:', e.message); }
     }
 
@@ -15569,26 +15304,35 @@ function _applyPrimaryColor(color, dark) {
 }
 
 // ── Security ──────────────────────────────────────────────
+// Troca a senha da CONTA LOCAL (a do acesso sem Google). Quem entra pelo
+// Google troca a senha na conta Google, não aqui — e a tela diz isso.
+// As regras são as mesmas do cadastro, no mesmo _senhaProblema(), para a
+// senha mínima não ser 8 numa tela e 6 na outra.
 async function changePassword() {
   const oldPass = document.getElementById('sec-pass-old')?.value;
   const newPass = document.getElementById('sec-pass-new')?.value;
   const confirm = document.getElementById('sec-pass-confirm')?.value;
   const st = document.getElementById('sec-pass-status');
-  if (!oldPass || !newPass) { if(st) st.innerHTML='<span style="color:var(--error)">Preencha todos os campos.</span>'; return; }
-  if (newPass.length < 6) { if(st) st.innerHTML='<span style="color:var(--error)">Nova senha precisa ter ao menos 6 caracteres.</span>'; return; }
-  if (newPass !== confirm) { if(st) st.innerHTML='<span style="color:var(--error)">As senhas não coincidem.</span>'; return; }
-  const token = _apiToken();
-  if (!token) { if(st) st.innerHTML='<span style="color:var(--error)">Faça login no backend para alterar a senha.</span>'; return; }
+  const erro = (m) => { if (st) st.innerHTML = '<span style="color:var(--error)">' + m + '</span>'; };
+  const conta = _contaLocal();
+  if (!conta) { erro('Este aparelho não tem conta com senha. Você entra pelo Google — troque a senha na sua conta Google.'); return; }
+  if (!oldPass || !newPass) { erro('Preencha todos os campos.'); return; }
+  if (newPass !== confirm) { erro('As senhas não coincidem.'); return; }
+  const problema = _senhaProblema(newPass);
+  if (problema) { erro(problema); return; }
   try {
-    await api.patch('/auth/change-password', { currentPassword: oldPass, newPassword: newPass });
-    if(st) st.innerHTML='<span style="color:var(--success)">✓ Senha alterada com sucesso!</span>';
-    document.getElementById('sec-pass-old').value='';
-    document.getElementById('sec-pass-new').value='';
-    document.getElementById('sec-pass-confirm').value='';
-    toast('Senha alterada!', 'success');
+    const atual = await _senhaHash(oldPass, conta.salt);
+    if (atual.hash !== conta.hash) { erro('A senha atual não confere.'); return; }
+    const { hash, salt } = await _senhaHash(newPass);
+    localStorage.setItem(_CONTA_KEY, JSON.stringify({ ...conta, hash, salt, senhaTrocadaEm: new Date().toISOString() }));
+    if (st) st.innerHTML = '<span style="color:var(--success)">✓ Senha alterada.</span>';
+    ['sec-pass-old', 'sec-pass-new', 'sec-pass-confirm'].forEach(id => {
+      const el = document.getElementById(id); if (el) el.value = '';
+    });
+    toast('Senha alterada.', 'success');
     _logAction('Senha alterada', 'success');
-  } catch(e) {
-    if(st) st.innerHTML='<span style="color:var(--error)">Erro ao alterar senha. Verifique a senha atual.</span>';
+  } catch (e) {
+    erro('Não foi possível alterar a senha neste navegador.');
   }
 }
 
@@ -15737,7 +15481,7 @@ if ('serviceWorker' in navigator) {
 }
 
 // Versão do app (bate com o cache do Service Worker). Atualize junto com sw.js.
-const APP_VERSION = 'v196';
+const APP_VERSION = 'v197';
 try {
   const _vEl = document.getElementById('app-version');
   if (_vEl) _vEl.textContent = APP_VERSION;

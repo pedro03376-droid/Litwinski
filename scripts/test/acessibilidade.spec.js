@@ -195,8 +195,12 @@ module.exports = async function () {
     ok('aviso de erro recebe role="alert"',
        avisos.some((a) => /Falha/.test(a.texto) && a.role === 'alert'), JSON.stringify(avisos));
 
-    const errosForm = await page.evaluate(() => ['auth-err', 'register-err', 'add-member-err']
-      .map((id) => ({ id, role: document.getElementById(id) && document.getElementById(id).getAttribute('role') })));
+    // Varre TODOS os campos de erro em vez de uma lista fixa: lista fixa
+    // envelhece (um erro novo entra sem role e ninguém percebe; um antigo
+    // sai e o teste quebra sem nada de errado ter acontecido).
+    const errosForm = await page.evaluate(() => [...document.querySelectorAll('[id$="-err"]')]
+      .map((el) => ({ id: el.id, role: el.getAttribute('role') })));
+    ok('há campos de erro de formulário na página', errosForm.length >= 2, JSON.stringify(errosForm));
     ok('erros de formulário são anunciados',
        errosForm.every((e) => e.role === 'alert'), JSON.stringify(errosForm));
 

@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GK Hub — Emissor de licenças</title>
+<!--
+  ESTA PÁGINA NÃO VAI PARA O AR.
+  O deploy publica só a pasta frontend/ (ver .github/workflows/deploy.yml).
+  Ela existe para ser aberta com dois cliques no computador do dono.
+
+  Por que ela está fora do app: a chave que ASSINA um código de licença
+  não pode morar num arquivo que todo navegador baixa. Antes, o código de
+  ativação era um checksum calculado dentro do próprio app — qualquer
+  pessoa que abrisse o código-fonte conseguia emitir uma licença anual.
+  Agora o app só CONFERE assinatura; assinar depende de um arquivo que
+  existe num computador só.
+-->
+<style>
+  :root { color-scheme: light dark; }
+  body { font-family: -apple-system, system-ui, Segoe UI, Roboto, sans-serif;
+         max-width: 760px; margin: 0 auto; padding: 28px 20px 80px; line-height: 1.6; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  h2 { font-size: 15px; margin: 32px 0 8px; text-transform: uppercase; letter-spacing: .06em; opacity: .7; }
+  .sub { opacity: .7; margin: 0 0 8px; font-size: 14px; }
+  fieldset { border: 1px solid rgba(128,128,128,.4); border-radius: 10px; padding: 16px; margin: 0 0 18px; }
+  legend { font-weight: 700; font-size: 13px; padding: 0 6px; }
+  label { display: block; font-size: 13px; font-weight: 600; margin: 10px 0 4px; }
+  input, textarea, select { width: 100%; box-sizing: border-box; padding: 9px 11px; font-size: 14px;
+          border: 1px solid rgba(128,128,128,.5); border-radius: 8px; background: transparent;
+          color: inherit; font-family: inherit; }
+  textarea { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12px; }
+  button { padding: 10px 16px; font-size: 14px; font-weight: 600; border-radius: 8px;
+           border: 1px solid rgba(128,128,128,.5); background: transparent; color: inherit;
+           cursor: pointer; margin: 12px 8px 0 0; }
+  button.primary { background: #1D4FD7; border-color: #1D4FD7; color: #fff; }
+  .saida { margin-top: 14px; padding: 12px; border-radius: 8px; background: rgba(128,128,128,.12);
+           font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12px; word-break: break-all;
+           white-space: pre-wrap; display: none; }
+  .aviso { border-left: 3px solid #B45309; padding: 8px 0 8px 12px; margin: 12px 0; font-size: 13px; }
+  .erro { color: #B82121; font-weight: 600; font-size: 13px; }
+  .dica { font-size: 12px; opacity: .7; margin-top: 4px; }
+</style>
+</head>
+<body>
+
+<h1>Emissor de licenças — GK Hub</h1>
+<p class="sub">Uso interno. Esta página não é publicada e não fala com servidor nenhum: tudo acontece neste navegador.</p>
+
+<h2>1 · Sua chave</h2>
+<fieldset>
+  <legend>Chave privada</legend>
+
+  <p style="margin-top:0;font-size:13px;">
+    A chave privada é o que torna o código válido. Quem a tiver emite licenças;
+    quem não a tiver, não emite — nem você, se perder o arquivo.
+  </p>
+
+  <div class="aviso">
+    <b>Guarde o arquivo em dois lugares</b> (gerenciador de senhas e um pendrive, por
+    exemplo). Perder a chave significa trocar a chave pública no app e reemitir os
+    códigos de todos os clubes. Nunca envie o arquivo por WhatsApp, e-mail ou chat.
+  </div>
+
+  <label for="arq">Carregar a chave que você já tem</label>
+  <input type="file" id="arq" accept="application/json,.json">
+  <div class="dica">Arquivo <code>gkhub-chave-privada.json</code> gerado aqui da primeira vez.</div>
+
+  <button id="btn-gerar">Criar uma chave nova (primeira vez)</button>
+  <div class="saida" id="out-chave"></div>
+</fieldset>
+
+<h2>2 · Emitir um código</h2>
+<fieldset>
+  <legend>Novo código de ativação</legend>
+
+  <label for="plano">Plano</label>
+  <select id="plano">
+    <option value="mensal">Mensal — R$ 99</option>
+    <option value="anual">Anual — R$ 990</option>
+  </select>
+
+  <label for="clube">Código do clube (recomendado)</label>
+  <input id="clube" placeholder="ex.: c3f9a2… — peça ao técnico em Config → Acesso ao clube" spellcheck="false">
+  <div class="dica">
+    Preenchido, o código só funciona nesse clube — é o que impede uma licença paga de
+    circular entre vários. Em branco, serve em qualquer clube, uma vez em cada.
+  </div>
+
+  <button class="primary" id="btn-emitir">Emitir código</button>
+  <div class="erro" id="erro"></div>
+  <div class="saida" id="out-codigo"></div>
+</fieldset>
+
+<h2>3 · Instalar a chave pública no app</h2>
+<fieldset>
+  <legend>Só na primeira vez</legend>
+  <p style="margin-top:0;font-size:13px;">
+    Copie o JWK público que aparece ao criar/carregar a chave e cole em
+    <code>frontend/app.js</code>, na linha <code>pubKeyJwk: null,</code> dentro de
+    <code>BILLING</code>. Enquanto estiver <code>null</code>, o app continua aceitando
+    os códigos do formato antigo — que qualquer pessoa consegue gerar.
+  </p>
+  <div class="saida" id="out-publica"></div>
+</fieldset>
+
+<script>
+'use strict';
+
+let chave = null;   // { priv: CryptoKey, jwkPub: object }
+
+const $ = (id) => document.getElementById(id);
+function mostrar(id, texto) { const el = $(id); el.textContent = texto; el.style.display = 'block'; }
+
+function b64url(bytes) {
+  let s = '';
+  for (const b of new Uint8Array(bytes)) s += String.fromCharCode(b);
+  return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+async function publicaDe(jwkPriv) {
+  // A pública é a privada sem o 'd' — e sem as permissões de assinar.
+  const { d, key_ops, ext, ...pub } = jwkPriv;
+  return { ...pub, key_ops: ['verify'], ext: true };
+}
+
+function baixar(nome, texto) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([texto], { type: 'application/json' }));
+  a.download = nome;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+
+async function usarJwk(jwkPriv) {
+  const priv = await crypto.subtle.importKey(
+    'jwk', jwkPriv, { name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign']);
+  const jwkPub = await publicaDe(jwkPriv);
+  chave = { priv, jwkPub };
+  mostrar('out-publica', 'pubKeyJwk: ' + JSON.stringify(jwkPub) + ',');
+}
+
+$('btn-gerar').onclick = async () => {
+  if (chave && !confirm('Já há uma chave carregada. Criar outra invalida os códigos ainda não usados que a anterior assinou. Continuar?')) return;
+  const par = await crypto.subtle.generateKey(
+    { name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
+  const jwkPriv = await crypto.subtle.exportKey('jwk', par.privateKey);
+  await usarJwk(jwkPriv);
+  baixar('gkhub-chave-privada.json', JSON.stringify(jwkPriv, null, 2));
+  mostrar('out-chave', 'Chave criada e baixada como gkhub-chave-privada.json.\n'
+    + 'Guarde esse arquivo agora — ele não pode ser recuperado depois.');
+};
+
+$('arq').onchange = async (ev) => {
+  const f = ev.target.files && ev.target.files[0];
+  if (!f) return;
+  try {
+    const jwkPriv = JSON.parse(await f.text());
+    if (!jwkPriv.d) throw new Error('esse arquivo não tem chave privada');
+    await usarJwk(jwkPriv);
+    mostrar('out-chave', 'Chave carregada. Pronto para emitir.');
+  } catch (e) {
+    mostrar('out-chave', 'Não consegui ler o arquivo: ' + (e.message || e));
+  }
+};
+
+$('btn-emitir').onclick = async () => {
+  $('erro').textContent = '';
+  if (!chave) { $('erro').textContent = 'Carregue ou crie a chave privada primeiro.'; return; }
+
+  const plano = $('plano').value;
+  const clube = $('clube').value.trim();
+  // Nonce aleatório de verdade: é ele que o app guarda para recusar o
+  // mesmo código uma segunda vez.
+  const nonce = b64url(crypto.getRandomValues(new Uint8Array(6)));
+
+  const dados = { p: plano, n: nonce };
+  if (clube) dados.c = clube;
+
+  const corpo = b64url(new TextEncoder().encode(JSON.stringify(dados)));
+  const sig = await crypto.subtle.sign(
+    { name: 'ECDSA', hash: 'SHA-256' }, chave.priv, new TextEncoder().encode(corpo));
+  const codigo = 'GKH2.' + corpo + '.' + b64url(sig);
+
+  const validade = plano === 'anual' ? '12 meses' : '1 mês';
+  const msg = 'Pagamento confirmado. Segue o código de ativação do GK Hub ('
+    + validade + '):\n\n' + codigo
+    + '\n\nNo app: Assinatura → "Informe o código de ativação" → colar → Ativar.';
+
+  mostrar('out-codigo', msg);
+  try { navigator.clipboard.writeText(msg); } catch (e) {}
+  $('erro').textContent = '';
+  $('erro').style.color = 'inherit';
+  $('erro').textContent = 'Mensagem copiada — é só colar no WhatsApp do clube.'
+    + (clube ? '' : ' (Sem código do clube: este código serve em qualquer clube.)');
+};
+</script>
+
+</body>
+</html>

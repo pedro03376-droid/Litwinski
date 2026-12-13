@@ -6,7 +6,7 @@
        jsdelivr saíram de script-src e connect-src: nenhum código de
        terceiro pode mais ser executado nem contatado. object-src 'none' e
        base-uri 'self' bloqueiam dois vetores clássicos de injeção. -->
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self' https:; script-src 'self' 'unsafe-inline' https://www.gstatic.com https://www.googleapis.com https://apis.google.com; object-src 'none'; base-uri 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: blob: https:; connect-src 'self' https://*.firebaseio.com https://*.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.gstatic.com https://*.workers.dev https://gkhub-backend.onrender.com https://servicodados.ibge.gov.br; frame-src https://gkhub-4717d.firebaseapp.com https://accounts.google.com;">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self' https:; script-src 'self' 'unsafe-inline' https://www.gstatic.com https://www.googleapis.com https://apis.google.com; object-src 'none'; base-uri 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: blob: https:; connect-src 'self' https://*.firebaseio.com https://*.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://www.gstatic.com https://*.workers.dev https://servicodados.ibge.gov.br; frame-src https://gkhub-4717d.firebaseapp.com https://accounts.google.com;">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content" />
   <title>GK Hub — Goalkeeper Performance Platform</title>
   <!-- PWA -->
@@ -187,19 +187,9 @@
   </div>
 </div>
 
-<!-- ══ CLUB SELECTOR OVERLAY ══ -->
-<div id="club-selector-overlay" style="display:none;position:fixed;inset:0;z-index:9998;background:var(--bg);align-items:center;justify-content:center;padding:20px;">
-  <div style="width:100%;max-width:440px;">
-    <div style="text-align:center;margin-bottom:28px;">
-      <div style="font-size:28px;font-weight:800;letter-spacing:-1px;background:var(--primary-g);-webkit-background-clip:text;-webkit-text-fill-color:transparent;background-clip:text;">GK Hub</div>
-      <div style="font-size:13px;color:var(--muted);margin-top:4px;">Selecione o clube para continuar</div>
-    </div>
-    <div id="club-selector-list" style="display:flex;flex-direction:column;gap:10px;"></div>
-    <button class="btn btn-ghost btn-sm" onclick="authLogout()" style="width:100%;margin-top:20px;color:var(--muted);justify-content:center;">
-      Sair
-    </button>
-  </div>
-</div>
+<!-- O seletor "escolha o clube" saiu com o servidor central: ele listava
+     clubes vindos de uma API que não existe mais. Um aparelho atende um
+     clube, identificado pelo código do clube (Config → Acesso ao clube). -->
 
 <!-- Sidebar -->
 <aside class="sidebar" id="sidebar">
@@ -955,14 +945,8 @@
 
         <!-- LEFT: Event buttons + Event Map -->
         <div>
-          <!-- Modalidade -->
-          <div class="card" style="margin-bottom:10px;padding:10px 14px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
-            <span style="font-size:11px;font-weight:700;color:var(--muted);letter-spacing:1px;text-transform:uppercase;">Modalidade</span>
-            <div style="display:flex;gap:2px;background:rgba(255,255,255,.05);border:1px solid var(--border);border-radius:var(--radius);padding:3px;">
-              <button id="mc-mod-futsal" class="btn btn-sm" style="padding:5px 12px;border-radius:7px;font-size:11px;" onclick="mcSetModalidade('futsal')">Futsal</button>
-              <button id="mc-mod-beach" class="btn btn-sm" style="padding:5px 12px;border-radius:7px;font-size:11px;background:none;color:var(--muted);" onclick="mcSetModalidade('beach')">Beach Soccer</button>
-            </div>
-          </div>
+          <!-- O seletor de modalidade saiu: só há futsal, e um botão com uma
+               opção só é ruído na tela mais cheia do app. -->
           <!-- Defesas -->
           <div class="card" style="margin-bottom:10px;">
             <div style="font-size:11px;font-weight:700;color:#93C5FD;letter-spacing:1px;text-transform:uppercase;margin-bottom:10px;">🟦 Defesas</div>
@@ -1207,14 +1191,7 @@
           <span class="card-title" style="flex-shrink:0;">Heatmap Inteligente</span>
           <!-- Grupo de filtros -->
           <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
-            <!-- Modalidade -->
-            <div style="display:flex;flex-direction:column;gap:4px;">
-              <span style="font-size:11px;font-weight:600;color:var(--muted);letter-spacing:.8px;text-transform:uppercase;">Modalidade</span>
-              <select class="form-select" id="hm-modalidade" aria-label="Modalidade do heatmap" style="min-width:130px;" onchange="hmModalidadeChange()">
-                <option value="futsal">Futsal</option>
-                <option value="beach">Beach Soccer</option>
-              </select>
-            </div>
+            <!-- Filtro de modalidade removido: só há futsal. -->
             <!-- Goleira -->
             <div style="display:flex;flex-direction:column;gap:4px;">
               <span style="font-size:11px;font-weight:600;color:var(--muted);letter-spacing:.8px;text-transform:uppercase;">Goleiro(a)</span>
@@ -1976,17 +1953,18 @@
         <div id="admin-panel-body"><div style="font-size:12px;color:var(--muted);">—</div></div>
       </div>
 
-      <!-- Status do Servidor (backend) -->
+      <!-- Onde ficam os dados + chave da IA. Era "Servidor (Backend)", um
+           título que prometia uma peça que o app não tem mais. -->
       <div class="card" style="max-width:680px;margin-bottom:16px;" id="backend-card">
         <div class="card-header">
-          <span class="card-title">Servidor (Backend)</span>
+          <span class="card-title">Onde ficam os seus dados</span>
         </div>
         <div id="backend-card-body" style="min-height:40px;">
-          <div style="color:var(--muted);font-size:13px;">Verificando conexão…</div>
+          <div style="color:var(--muted);font-size:13px;">Carregando…</div>
         </div>
       </div>
 
-      <!-- Membros do Clube (backend) -->
+      <!-- Acesso ao clube (nuvem) -->
       <div class="card" style="max-width:680px;margin-bottom:16px;" id="club-members-card">
         <div class="card-header">
           <span class="card-title">Acesso ao clube</span>
@@ -1996,29 +1974,8 @@
         </div>
       </div>
 
-      <!-- Modal adicionar membro -->
-      <div id="add-member-modal" style="display:none;position:fixed;inset:0;z-index:10000;background:rgba(0,0,0,.6);backdrop-filter:blur(4px);align-items:center;justify-content:center;padding:20px;">
-        <div style="background:var(--card);border:1px solid var(--border);border-radius:var(--radius-lg);padding:28px;width:100%;max-width:380px;box-shadow:0 24px 80px rgba(0,0,0,.5);">
-          <h3 style="font-size:16px;font-weight:700;margin-bottom:16px;">Adicionar membro ao clube</h3>
-          <div class="form-group" style="margin-bottom:12px;">
-            <label class="form-label" for="add-member-email">Email do usuário</label>
-            <input class="form-input" id="add-member-email" type="email" placeholder="email@clube.com" />
-          </div>
-          <div class="form-group" style="margin-bottom:16px;">
-            <label class="form-label" for="add-member-role">Função</label>
-            <select class="form-input" id="add-member-role">
-              <option value="coach">Preparador / Treinador</option>
-              <option value="viewer">Visualizador</option>
-              <option value="admin">Administrador</option>
-            </select>
-          </div>
-          <div id="add-member-err" style="color:var(--error);font-size:12px;margin-bottom:10px;display:none;" role="alert"></div>
-          <div style="display:flex;gap:10px;">
-            <button class="btn btn-primary" style="flex:1;" onclick="submitAddMember()">Adicionar</button>
-            <button class="btn btn-ghost" onclick="closeAddMemberModal()">Cancelar</button>
-          </div>
-        </div>
-      </div>
+      <!-- O modal "adicionar membro por e-mail" saiu: dependia do servidor
+           central. Quem libera acesso é o dono do clube, no cartão acima. -->
 
       <!-- O cartão do Google saiu: dizia apenas que algo configurado uma
            vez continua configurado, e o nome do projeto não significa nada
@@ -2129,9 +2086,11 @@
         </div>
         <div class="form-group">
           <label class="form-label" for="gk-modalidade">Modalidade</label>
+          <!-- Só futsal. Se um cadastro antigo tiver outra modalidade,
+               _garantirOpcaoModalidade() devolve a opção ao abrir a ficha,
+               para editar o nome não trocar a modalidade sem avisar. -->
           <select class="form-select" id="gk-modalidade">
             <option value="futsal">Futsal</option>
-            <option value="beach">Beach Soccer</option>
           </select>
         </div>
         <div class="form-group">
@@ -2291,13 +2250,7 @@
         <button class="tab-btn" onclick="switchTab(this,'tab-outros')">Outros</button>
       </div>
       <div id="tab-defesas" class="tab-content active scout-tabs">
-        <div style="display:flex;align-items:center;gap:8px;margin-bottom:12px;flex-wrap:wrap;">
-          <span style="font-size:11px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.08em;">Modalidade</span>
-          <select class="form-select" id="s-modalidade" style="width:auto;padding:6px 10px;font-size:12px;" onchange="scoutApplyModalidade()">
-            <option value="futsal">Futsal</option>
-            <option value="beach">Beach Soccer</option>
-          </select>
-        </div>
+        <!-- Seletor de modalidade removido: só há futsal. -->
         <div class="form-grid">
           <div class="form-group"><label class="form-label" id="lbl-dad" for="s-dad">Defesas Altas Dir.</label><input class="form-input" id="s-dad" type="number" min="0" value="0" oninput="atualizarNotaPreview()"></div>
           <div class="form-group"><label class="form-label" id="lbl-dae" for="s-dae">Defesas Altas Esq.</label><input class="form-input" id="s-dae" type="number" min="0" value="0" oninput="atualizarNotaPreview()"></div>
