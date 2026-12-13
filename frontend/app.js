@@ -1904,7 +1904,7 @@ function navigate(page) {
   if (page === 'penaltis') renderPenaltis();
   if (page === 'periodizacao') renderPeriodizacao();
   if (page === 'relatorios') { updatePdfSelects(); updateCompSelect(); }
-  if (page === 'config') { renderConfigStatus(); _renderBackendStatus(); renderBackendCard(); loadClubMembers(); renderBackupHistory(); renderAdminPanel(); }
+  if (page === 'config') { renderConfigStatus(); _renderBackendStatus(); renderBackendCard(); loadClubMembers(); renderBackupHistory(); renderAdminPanel(); _syncRenderEstado(); }
   if (page === 'usuario') { loadUserPage(); }
   if (page === 'notificacoes') renderNotificacoes();
   if (page === 'central-relatorios') renderCentralRelatorios();
@@ -11428,8 +11428,38 @@ async function authLogin() {
   const btn    = document.getElementById('auth-login-btn');
 
   errEl.style.display = 'none';
+
+  // Conta local primeiro: é instantânea e não depende de servidor nenhum.
+  // Só cai no backend quando não há conta neste aparelho — e esse caminho
+  // está praticamente aposentado.
+  if (email && pass && _contaLocal()) {
+    try {
+      const r = await entrarComContaLocal(email, pass);
+      if (r.erro) {
+        errEl.textContent = r.erro; errEl.style.display = 'block';
+        document.getElementById('auth-pass').value = '';
+        _loginBusy = false;
+        return;
+      }
+      _loggedUser = r.conta.nomeClube || r.conta.usuario;
+      _sessionToken = _randToken();
+      localStorage.setItem(_AUTH_SESSION, JSON.stringify({
+        user: _loggedUser, token: _sessionToken,
+        expiresAt: Date.now() + 86400000, local: true,
+      }));
+      document.getElementById('auth-overlay').classList.add('hidden');
+      _updateSidebarUser();
+      navigate('dashboard');
+      toast('Bem-vindo de volta.', 'success');
+    } catch (e) {
+      errEl.textContent = 'Não foi possível entrar neste navegador.';
+      errEl.style.display = 'block';
+    } finally { _loginBusy = false; }
+    return;
+  }
+
   if (!email || !pass) {
-    errEl.textContent = 'Preencha email e senha.';
+    errEl.textContent = 'Preencha usuário e senha.';
     errEl.style.display = 'block';
     _loginBusy = false;
     return;
@@ -11607,9 +11637,104 @@ function authLogout() {
   document.getElementById('sidebar-club-sub').textContent  = 'Análise de goleiros(as)';
 }
 
+/* ── Conta local (acesso sem Google) ───────────────────────────────────
+   O cadastro antigo fazia POST para o backend, que hiberna no plano
+   gratuito: eram ~50 segundos esperando depois de preencher o formulário,
+   sem explicação. E o app é local-first — não precisa de servidor para
+   abrir um clube.
+
+   O que isto NÃO é: autenticação de servidor. A senha fica neste aparelho,
+   e quem tem o aparelho pode limpar os dados do navegador. É uma tranca de
+   porta, não um cofre. A tela diz isso. Quem precisa de conta verificada
+   usa o Google; quem não tem (ou não quer) Google, entra por aqui.         */
+const _CONTA_KEY = 'gkhub_conta_local';
+const MODALIDADES = [
+  { v: 'futsal', rot: 'Futsal' },
+  { v: 'beach',  rot: 'Beach Soccer' },
+  { v: 'campo',  rot: 'Futebol de campo' },
+  { v: 'society', rot: 'Society' },
+];
+
+// Senha: letras E números, 8+. Checada no mesmo lugar em que é usada, para
+// a tela e a gravação nunca discordarem.
+function _senhaProblema(pw) {
+  if (!pw || pw.length < 8) return 'A senha precisa de pelo menos 8 caracteres.';
+  if (!/[a-zA-Z]/.test(pw)) return 'A senha precisa ter pelo menos uma letra.';
+  if (!/[0-9]/.test(pw)) return 'A senha precisa ter pelo menos um número.';
+  if (/^(.)\1+$/.test(pw)) return 'Essa senha é só um caractere repetido.';
+  return null;
+}
+function _senhaForca(pw) {
+  let n = 0;
+  if ((pw || '').length >= 8) n++;
+  if (/[a-zA-Z]/.test(pw)) n++;
+  if (/[0-9]/.test(pw)) n++;
+  if ((pw || '').length >= 12) n++;
+  if (/[^a-zA-Z0-9]/.test(pw)) n++;
+  return Math.min(n, 5);
+}
+
+// PBKDF2 com sal próprio: guardar a senha em texto puro seria indefensável
+// mesmo numa tranca de porta.
+async function _senhaHash(pw, saltB64) {
+  const enc = new TextEncoder();
+  const salt = saltB64
+    ? Uint8Array.from(atob(saltB64), c => c.charCodeAt(0))
+    : crypto.getRandomValues(new Uint8Array(16));
+  const key = await crypto.subtle.importKey('raw', enc.encode(pw), 'PBKDF2', false, ['deriveBits']);
+  const bits = await crypto.subtle.deriveBits(
+    { name: 'PBKDF2', salt, iterations: 150000, hash: 'SHA-256' }, key, 256);
+  const hash = btoa(String.fromCharCode(...new Uint8Array(bits)));
+  return { hash, salt: btoa(String.fromCharCode(...salt)) };
+}
+
+function _contaLocal() {
+  try { return JSON.parse(localStorage.getItem(_CONTA_KEY) || 'null'); } catch (e) { return null; }
+}
+
+async function criarContaLocal(nomeClube, usuario, senha, modalidade) {
+  const { hash, salt } = await _senhaHash(senha);
+  const conta = { usuario: String(usuario).trim().toLowerCase(), nomeClube, modalidade,
+                  hash, salt, criadaEm: new Date().toISOString() };
+  localStorage.setItem(_CONTA_KEY, JSON.stringify(conta));
+  return conta;
+}
+
+async function entrarComContaLocal(usuario, senha) {
+  const c = _contaLocal();
+  if (!c) return { erro: 'Nenhuma conta criada neste aparelho. Use "Criar conta do clube".' };
+  if (String(usuario).trim().toLowerCase() !== c.usuario) {
+    return { erro: 'Usuário ou senha incorretos.' };
+  }
+  const { hash } = await _senhaHash(senha, c.salt);
+  if (hash !== c.hash) return { erro: 'Usuário ou senha incorretos.' };
+  return { conta: c };
+}
+
 /* ── Club Registration ───────────────────────────────── */
 function openRegister() {
   document.getElementById('register-overlay').classList.remove('hidden');
+  _regPopularModalidades();
+  _regForcaSenha();
+}
+
+// Revela o acesso por usuário e senha e esconde o botão que o revelou.
+function mostrarAcessoLocal() {
+  const bloco = document.getElementById('auth-local-section');
+  if (bloco) bloco.style.display = 'block';
+  const btn = document.querySelector('[onclick="mostrarAcessoLocal()"]');
+  if (btn) btn.style.display = 'none';
+  const u = document.getElementById('auth-email');
+  if (u) u.focus();
+  // Sem conta neste aparelho, entrar não leva a lugar nenhum: diz isso
+  // antes de a pessoa digitar e levar "usuário ou senha incorretos".
+  if (!_contaLocal()) {
+    const err = document.getElementById('auth-err');
+    if (err) {
+      err.textContent = 'Nenhuma conta criada neste aparelho ainda. Use "Criar conta do clube" abaixo.';
+      err.style.display = 'block';
+    }
+  }
 }
 function closeRegister() {
   document.getElementById('register-overlay').classList.add('hidden');
@@ -11629,49 +11754,87 @@ function sanitizeSlug() {
 }
 async function submitRegisterClub() {
   const clubName = document.getElementById('reg-clubname').value.trim();
-  const slug     = document.getElementById('reg-slug').value.trim();
-  const email    = document.getElementById('reg-email').value.trim();
+  const usuario  = document.getElementById('reg-email').value.trim();
   const password = document.getElementById('reg-password').value;
-  const sport    = document.getElementById('reg-sport').value.trim() || 'Futsal';
+  const sport    = document.getElementById('reg-sport').value || 'futsal';
   const errEl    = document.getElementById('register-err');
   const okEl     = document.getElementById('register-success');
   const btn      = document.getElementById('reg-btn');
 
   errEl.style.display = 'none';
   okEl.style.display  = 'none';
+  const erro = (m) => { errEl.textContent = m; errEl.style.display = 'block'; };
 
-  if (!clubName) { errEl.textContent = 'Informe o nome do clube.'; errEl.style.display='block'; return; }
-  if (!slug)     { errEl.textContent = 'Informe o identificador do clube.'; errEl.style.display='block'; return; }
-  if (!email)    { errEl.textContent = 'Informe o email do administrador.'; errEl.style.display='block'; return; }
-  if (password.length < 8) { errEl.textContent = 'A senha deve ter ao menos 8 caracteres.'; errEl.style.display='block'; return; }
+  if (!clubName) return erro('Informe o nome do clube.');
+  if (!usuario)  return erro('Informe um e-mail ou nome de usuário para entrar.');
+  const probSenha = _senhaProblema(password);
+  if (probSenha) return erro(probSenha);
 
-  btn.disabled = true;
-  btn.textContent = 'Criando...';
+  btn.disabled = true; btn.textContent = 'Criando…';
   try {
-    const res = await fetch(_API_URL + '/teams/register', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ clubName, slug, ownerEmail: email, password, sport }),
-    });
-    const data = await res.json();
-    if (!res.ok) {
-      errEl.textContent = data.message || ('Erro ' + res.status);
-      errEl.style.display = 'block';
-    } else {
-      okEl.innerHTML = '<svg class=ic><use href=#i-check-circle></use></svg> <strong>Clube cadastrado com sucesso!</strong><br>Período de teste: 30 dias.<br><br>Faça login com o email e senha cadastrados.';
-      okEl.style.display = 'block';
-      document.getElementById('reg-clubname').value = '';
-      document.getElementById('reg-slug').value     = '';
-      document.getElementById('reg-email').value    = '';
-      document.getElementById('reg-password').value = '';
-    }
-  } catch(e) {
-    errEl.textContent = 'Erro de conexão com o servidor. Verifique sua internet.';
-    errEl.style.display = 'block';
+    // Tudo local: nada de rede. O cadastro antigo chamava o backend, que
+    // hiberna, e o técnico esperava quase um minuto olhando "Criando...".
+    await criarContaLocal(clubName, usuario, password, sport);
+
+    // Já deixa o clube montado, para a primeira tela não vir vazia.
+    try {
+      const cfg = clubSettings();
+      cfg.nome = cfg.nome || clubName;
+      cfg.display = cfg.display || clubName;
+      localStorage.setItem('gkhub_club_settings', JSON.stringify(cfg));
+    } catch (e) {}
+    try { localStorage.setItem('gkhub_modalidade_padrao', sport); } catch (e) {}
+
+    okEl.innerHTML = '<svg class=ic><use href=#i-check-circle></use></svg> <strong>Conta criada.</strong><br>' +
+      'Entre com <b>' + _esc(usuario) + '</b> e a senha que você definiu.';
+    okEl.style.display = 'block';
+    document.getElementById('reg-password').value = '';
+    _regForcaSenha();
+    try { logAudit('Conta', 'Criou conta local do clube'); } catch (e) {}
+    // Leva de volta ao login já preenchido: o passo seguinte é entrar.
+    setTimeout(() => {
+      closeRegister();
+      const u = document.getElementById('auth-email');
+      if (u) u.value = usuario;
+      const p = document.getElementById('auth-pass');
+      if (p) p.focus();
+    }, 1400);
+  } catch (e) {
+    erro('Não foi possível criar a conta neste navegador.');
   } finally {
-    btn.disabled = false;
-    btn.textContent = 'Criar Conta do Clube';
+    btn.disabled = false; btn.textContent = 'Criar conta do clube';
   }
+}
+
+// Medidor de senha: mostra o que falta ENQUANTO digita, em vez de recusar
+// depois de enviar.
+function _regForcaSenha() {
+  const inp = document.getElementById('reg-password');
+  const bar = document.getElementById('reg-pw-bar');
+  const txt = document.getElementById('reg-pw-txt');
+  if (!inp || !bar || !txt) return;
+  const pw = inp.value;
+  if (!pw) { bar.style.width = '0%'; txt.textContent = 'Use letras e números, mínimo 8 caracteres.';
+             txt.style.color = 'var(--muted)'; return; }
+  const n = _senhaForca(pw);
+  const prob = _senhaProblema(pw);
+  const cores = ['var(--error)','var(--error)','var(--warning)','var(--warning)','var(--success)','var(--success)'];
+  bar.style.width = (n / 5 * 100) + '%';
+  bar.style.background = cores[n];
+  txt.textContent = prob || (n >= 4 ? 'Senha forte.' : 'Senha aceitável — mais caracteres deixam melhor.');
+  txt.style.color = prob ? 'var(--error)' : (n >= 4 ? 'var(--success)' : 'var(--warning)');
+}
+
+// Preenche o seletor de modalidade (antes era campo de texto livre, e
+// "futsaw" digitado errado vira uma modalidade nova em silêncio).
+function _regPopularModalidades() {
+  const sel = document.getElementById('reg-sport');
+  if (!sel || sel.tagName !== 'SELECT' || sel.options.length) return;
+  MODALIDADES.forEach(m => {
+    const o = document.createElement('option');
+    o.value = m.v; o.textContent = m.rot;
+    sel.appendChild(o);
+  });
 }
 
 /* ── Workspace Switcher ──────────────────────────────── */
@@ -14794,6 +14957,28 @@ function netSetStatus(state) {
 function netMarkSynced() {
   localStorage.setItem('gkhub_last_sync', String(Date.now()));
   netSetStatus('online');
+  try { _syncRenderEstado(); } catch (e) {}
+}
+
+/* Estado da sincronização na página da Nuvem. O cartão anterior dizia o
+   nome do projeto Firebase — informação que não significa nada para quem
+   usa o app e não permite fazer nada. O que importa é: está conectado, e
+   quando foi a última vez que subiu algo. */
+function _syncRenderEstado() {
+  const el = document.getElementById('sync-estado');
+  if (!el) return;
+  const last = +(localStorage.getItem('gkhub_last_sync') || 0);
+  const conectado = !!rtdbUrl && navigator.onLine;
+  const cor = conectado ? 'var(--success)' : 'var(--error)';
+  const txt = !rtdbUrl ? 'Nuvem não conectada'
+    : !navigator.onLine ? 'Sem internet — alterações ficam salvas aqui e sobem quando voltar'
+    : 'Conectado';
+  el.innerHTML =
+    '<div style="display:flex;align-items:center;gap:8px;font-size:13px;">' +
+      '<span style="width:9px;height:9px;border-radius:50%;background:' + cor + ';flex-shrink:0;"></span>' +
+      '<span>' + _esc(txt) + '</span></div>' +
+    (last ? '<div style="font-size:12px;color:var(--muted);margin-top:4px;">Última sincronização: ' +
+            new Date(last).toLocaleString('pt-BR') + '</div>' : '');
 }
 function netInit() {
   window.addEventListener('online', () => { netSetStatus('online'); toast('Conexão restabelecida — sincronizando.', 'success'); });
@@ -15552,7 +15737,7 @@ if ('serviceWorker' in navigator) {
 }
 
 // Versão do app (bate com o cache do Service Worker). Atualize junto com sw.js.
-const APP_VERSION = 'v195';
+const APP_VERSION = 'v196';
 try {
   const _vEl = document.getElementById('app-version');
   if (_vEl) _vEl.textContent = APP_VERSION;
