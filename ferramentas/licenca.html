@@ -12,40 +12,61 @@
   Por que ela está fora do app: a chave que ASSINA um código de licença
   não pode morar num arquivo que todo navegador baixa. Antes, o código de
   ativação era um checksum calculado dentro do próprio app — qualquer
-  pessoa que abrisse o código-fonte conseguia emitir uma licença anual.
-  Agora o app só CONFERE assinatura; assinar depende de um arquivo que
-  existe num computador só.
+  pessoa que abrisse o código-fonte emitia uma licença anual. Agora o app
+  só CONFERE assinatura; assinar depende de um arquivo que existe num
+  computador só.
+
+  REVISÃO (v2): a primeira versão falhava calada. O download automático é
+  bloqueado em vários navegadores (Safari no iPhone, à frente de todos) e
+  o confirm() de "criar outra chave" pode nem aparecer — o usuário clicava
+  e nada acontecia, sem nenhuma mensagem. Agora: nada depende de diálogo
+  do navegador, nada depende de download, todo erro aparece escrito na
+  tela, e a página mostra QUAL chave está carregada para não emitir com a
+  errada sem perceber.
 -->
 <style>
   :root { color-scheme: light dark; }
   body { font-family: -apple-system, system-ui, Segoe UI, Roboto, sans-serif;
-         max-width: 760px; margin: 0 auto; padding: 28px 20px 80px; line-height: 1.6; }
+         max-width: 760px; margin: 0 auto; padding: 24px 18px 90px; line-height: 1.6; }
   h1 { font-size: 22px; margin: 0 0 4px; }
-  h2 { font-size: 15px; margin: 32px 0 8px; text-transform: uppercase; letter-spacing: .06em; opacity: .7; }
-  .sub { opacity: .7; margin: 0 0 8px; font-size: 14px; }
+  h2 { font-size: 13px; margin: 30px 0 8px; text-transform: uppercase; letter-spacing: .08em; opacity: .65; }
+  .sub { opacity: .7; margin: 0 0 10px; font-size: 14px; }
   fieldset { border: 1px solid rgba(128,128,128,.4); border-radius: 10px; padding: 16px; margin: 0 0 18px; }
   legend { font-weight: 700; font-size: 13px; padding: 0 6px; }
-  label { display: block; font-size: 13px; font-weight: 600; margin: 10px 0 4px; }
-  input, textarea, select { width: 100%; box-sizing: border-box; padding: 9px 11px; font-size: 14px;
+  label { display: block; font-size: 13px; font-weight: 600; margin: 12px 0 4px; }
+  input, textarea, select { width: 100%; box-sizing: border-box; padding: 10px 11px; font-size: 15px;
           border: 1px solid rgba(128,128,128,.5); border-radius: 8px; background: transparent;
           color: inherit; font-family: inherit; }
   textarea { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12px; }
-  button { padding: 10px 16px; font-size: 14px; font-weight: 600; border-radius: 8px;
+  button { min-height: 44px; padding: 10px 16px; font-size: 15px; font-weight: 600; border-radius: 8px;
            border: 1px solid rgba(128,128,128,.5); background: transparent; color: inherit;
            cursor: pointer; margin: 12px 8px 0 0; }
   button.primary { background: #1D4FD7; border-color: #1D4FD7; color: #fff; }
-  .saida { margin-top: 14px; padding: 12px; border-radius: 8px; background: rgba(128,128,128,.12);
-           font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12px; word-break: break-all;
-           white-space: pre-wrap; display: none; }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  .cx { display: flex; gap: 9px; align-items: flex-start; font-size: 13px; font-weight: 600; margin-top: 14px; }
+  .cx input { width: auto; margin: 3px 0 0; flex-shrink: 0; }
+  .mono { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12px; word-break: break-all;
+          white-space: pre-wrap; padding: 11px; border-radius: 8px; background: rgba(128,128,128,.14); }
+  .caixa { margin-top: 14px; display: none; }
+  .caixa.on { display: block; }
   .aviso { border-left: 3px solid #B45309; padding: 8px 0 8px 12px; margin: 12px 0; font-size: 13px; }
-  .erro { color: #B82121; font-weight: 600; font-size: 13px; }
-  .dica { font-size: 12px; opacity: .7; margin-top: 4px; }
+  .msg { font-size: 13px; font-weight: 600; margin-top: 10px; min-height: 20px; }
+  .msg.erro { color: #B82121; }
+  .msg.bom  { color: #0B6E4F; }
+  .dica { font-size: 12px; opacity: .72; margin-top: 4px; }
+  .estado { font-size: 13px; padding: 10px 12px; border-radius: 8px; background: rgba(128,128,128,.14); }
+  @media (prefers-color-scheme: dark) { .msg.bom { color: #34D399; } .msg.erro { color: #F87171; } }
 </style>
 </head>
 <body>
 
 <h1>Emissor de licenças — GK Hub</h1>
 <p class="sub">Uso interno. Esta página não é publicada e não fala com servidor nenhum: tudo acontece neste navegador.</p>
+
+<div id="diag" class="msg"></div>
+
+<h2>Chave carregada</h2>
+<div class="estado" id="estado">Nenhuma chave carregada ainda.</div>
 
 <h2>1 · Sua chave</h2>
 <fieldset>
@@ -58,16 +79,41 @@
 
   <div class="aviso">
     <b>Guarde o arquivo em dois lugares</b> (gerenciador de senhas e um pendrive, por
-    exemplo). Perder a chave significa trocar a chave pública no app e reemitir os
-    códigos de todos os clubes. Nunca envie o arquivo por WhatsApp, e-mail ou chat.
+    exemplo). Perder a chave obriga a trocar a chave pública no app e reemitir os
+    códigos de todos os clubes. Nunca envie o arquivo por WhatsApp, e-mail ou chat —
+    nem para quem está te ajudando a programar.
   </div>
 
   <label for="arq">Carregar a chave que você já tem</label>
   <input type="file" id="arq" accept="application/json,.json">
-  <div class="dica">Arquivo <code>gkhub-chave-privada.json</code> gerado aqui da primeira vez.</div>
+  <div class="dica">O arquivo <code>gkhub-chave-privada.json</code> gerado aqui.</div>
 
-  <button id="btn-gerar">Criar uma chave nova (primeira vez)</button>
-  <div class="saida" id="out-chave"></div>
+  <!-- Caixa de confirmação em vez de confirm(): diálogo do navegador pode
+       ser bloqueado, e aí o clique não fazia nada e não dizia nada. -->
+  <div class="cx">
+    <input type="checkbox" id="cx-nova">
+    <label for="cx-nova" style="margin:0;font-weight:600;">
+      Quero criar uma chave NOVA.
+      <span style="display:block;font-weight:400;opacity:.75;">
+        Isso substitui a chave em uso. Códigos já enviados e ainda não ativados param de funcionar.
+      </span>
+    </label>
+  </div>
+  <button id="btn-gerar" disabled>Criar chave nova</button>
+
+  <div class="msg" id="msg-chave"></div>
+
+  <div class="caixa" id="box-privada">
+    <div class="aviso" style="border-color:#B82121;">
+      <b>Salve isto agora.</b> O download automático é bloqueado em vários navegadores
+      (no iPhone, quase sempre). Se nenhum arquivo apareceu na sua pasta de downloads,
+      copie o texto abaixo e salve como <code>gkhub-chave-privada.json</code>.
+      Esta é a parte secreta — ela não aparece de novo se você fechar a página.
+    </div>
+    <div class="mono" id="out-privada"></div>
+    <button id="btn-copiar-priv">Copiar chave privada</button>
+    <button id="btn-baixar">Baixar arquivo de novo</button>
+  </div>
 </fieldset>
 
 <h2>2 · Emitir um código</h2>
@@ -81,118 +127,256 @@
   </select>
 
   <label for="clube">Código do clube (recomendado)</label>
-  <input id="clube" placeholder="ex.: c3f9a2… — peça ao técnico em Config → Acesso ao clube" spellcheck="false">
+  <input id="clube" placeholder="ex.: c6t654a6g3y450z3… " spellcheck="false" autocapitalize="off">
   <div class="dica">
+    O técnico copia em <b>Config. do Clube → Acesso ao clube → Copiar código</b>.
     Preenchido, o código só funciona nesse clube — é o que impede uma licença paga de
     circular entre vários. Em branco, serve em qualquer clube, uma vez em cada.
   </div>
 
-  <button class="primary" id="btn-emitir">Emitir código</button>
-  <div class="erro" id="erro"></div>
-  <div class="saida" id="out-codigo"></div>
+  <button class="primary" id="btn-emitir" disabled>Emitir código</button>
+  <div class="msg" id="msg-emitir"></div>
+
+  <div class="caixa" id="box-codigo">
+    <div class="mono" id="out-codigo"></div>
+    <button id="btn-copiar-cod">Copiar mensagem</button>
+  </div>
 </fieldset>
 
-<h2>3 · Instalar a chave pública no app</h2>
+<h2>3 · Conferir um código</h2>
 <fieldset>
-  <legend>Só na primeira vez</legend>
+  <legend>Antes de enviar (ou quando o clube reclamar)</legend>
   <p style="margin-top:0;font-size:13px;">
-    Copie o JWK público que aparece ao criar/carregar a chave e cole em
-    <code>frontend/app.js</code>, na linha <code>pubKeyJwk: null,</code> dentro de
-    <code>BILLING</code>. Enquanto estiver <code>null</code>, o app continua aceitando
-    os códigos do formato antigo — que qualquer pessoa consegue gerar.
+    Cola um código aqui e a página diz se ele é válido <i>para a chave carregada</i>,
+    de que plano é e a qual clube está amarrado. É a mesma conferência que o app faz.
   </p>
-  <div class="saida" id="out-publica"></div>
+  <textarea id="conf-in" rows="3" placeholder="GKH2.…" spellcheck="false"></textarea>
+  <button id="btn-conferir">Conferir</button>
+  <div class="msg" id="msg-conf"></div>
+</fieldset>
+
+<h2>4 · Instalar a chave pública no app</h2>
+<fieldset>
+  <legend>Só quando a chave muda</legend>
+  <p style="margin-top:0;font-size:13px;">
+    Esta parte <b>pode circular</b>: ela só confere assinatura, não cria nenhuma.
+    Vai em <code>frontend/app.js</code>, na linha <code>pubKeyJwk:</code> dentro de
+    <code>BILLING</code>.
+  </p>
+  <div class="mono" id="out-publica">— carregue ou crie uma chave —</div>
+  <button id="btn-copiar-pub">Copiar linha</button>
+  <div class="msg" id="msg-pub"></div>
 </fieldset>
 
 <script>
 'use strict';
 
-let chave = null;   // { priv: CryptoKey, jwkPub: object }
+let chave = null;   // { priv, pub (JWK), privJwk }
 
 const $ = (id) => document.getElementById(id);
-function mostrar(id, texto) { const el = $(id); el.textContent = texto; el.style.display = 'block'; }
+function diz(id, texto, tipo) {
+  const el = $(id);
+  el.textContent = texto || '';
+  el.className = 'msg' + (tipo ? ' ' + tipo : '');
+}
+function abrir(id, sim) { $(id).classList.toggle('on', !!sim); }
+
+// Navegador sem WebCrypto não serve, e precisa dizer isso em vez de
+// deixar o botão sem reação.
+(function conferirAmbiente() {
+  const temCrypto = typeof crypto !== 'undefined' && !!(crypto.subtle && crypto.subtle.generateKey);
+  if (!temCrypto) {
+    diz('diag',
+      'Este navegador não oferece WebCrypto nesta página, então ela não consegue assinar nada. '
+      + 'Abra o arquivo em Chrome, Edge ou Firefox no computador. '
+      + (location.protocol === 'file:' ? '' : 'Pela internet, só funciona em https.'),
+      'erro');
+    ['btn-gerar', 'btn-emitir', 'btn-conferir', 'arq'].forEach((id) => { $(id).disabled = true; });
+    return false;
+  }
+  return true;
+})();
 
 function b64url(bytes) {
   let s = '';
   for (const b of new Uint8Array(bytes)) s += String.fromCharCode(b);
   return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
-
-async function publicaDe(jwkPriv) {
-  // A pública é a privada sem o 'd' — e sem as permissões de assinar.
-  const { d, key_ops, ext, ...pub } = jwkPriv;
-  return { ...pub, key_ops: ['verify'], ext: true };
+function deB64url(s) {
+  s = String(s || '').replace(/-/g, '+').replace(/_/g, '/');
+  while (s.length % 4) s += '=';
+  const bin = atob(s);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
 }
 
-function baixar(nome, texto) {
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob([texto], { type: 'application/json' }));
-  a.download = nome;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
-}
+// Apelido curto da chave: é o que deixa "a antiga" e "a nova" distinguíveis
+// num relance, sem ler 43 caracteres de base64.
+function apelido(jwkPub) { return String(jwkPub.x || '').slice(0, 8); }
 
 async function usarJwk(jwkPriv) {
   const priv = await crypto.subtle.importKey(
     'jwk', jwkPriv, { name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign']);
-  const jwkPub = await publicaDe(jwkPriv);
-  chave = { priv, jwkPub };
-  mostrar('out-publica', 'pubKeyJwk: ' + JSON.stringify(jwkPub) + ',');
+  const { d, key_ops, ext, ...resto } = jwkPriv;
+  const pub = { ...resto, key_ops: ['verify'], ext: true };
+  chave = { priv, pub, privJwk: jwkPriv };
+
+  $('estado').innerHTML = 'Chave <b>' + apelido(pub) + '…</b> carregada — pronta para emitir.';
+  $('out-publica').textContent = 'pubKeyJwk: ' + JSON.stringify(pub) + ',';
+  $('btn-emitir').disabled = false;
+  diz('msg-pub', '');
 }
 
+function baixar(nome, texto) {
+  try {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([texto], { type: 'application/json' }));
+    a.download = nome;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+    return true;
+  } catch (e) { return false; }
+}
+
+async function copiar(texto, idMsg, rotulo) {
+  try {
+    await navigator.clipboard.writeText(texto);
+    diz(idMsg, rotulo + ' copiado.', 'bom');
+  } catch (e) {
+    diz(idMsg, 'O navegador não deixou copiar. Selecione o texto acima e copie à mão.', 'erro');
+  }
+}
+
+// ── 1. Chave ────────────────────────────────────────────────────────
+$('cx-nova').onchange = () => { $('btn-gerar').disabled = !$('cx-nova').checked; };
+
 $('btn-gerar').onclick = async () => {
-  if (chave && !confirm('Já há uma chave carregada. Criar outra invalida os códigos ainda não usados que a anterior assinou. Continuar?')) return;
-  const par = await crypto.subtle.generateKey(
-    { name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
-  const jwkPriv = await crypto.subtle.exportKey('jwk', par.privateKey);
-  await usarJwk(jwkPriv);
-  baixar('gkhub-chave-privada.json', JSON.stringify(jwkPriv, null, 2));
-  mostrar('out-chave', 'Chave criada e baixada como gkhub-chave-privada.json.\n'
-    + 'Guarde esse arquivo agora — ele não pode ser recuperado depois.');
+  diz('msg-chave', 'Criando…');
+  try {
+    const par = await crypto.subtle.generateKey(
+      { name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
+    const jwkPriv = await crypto.subtle.exportKey('jwk', par.privateKey);
+    await usarJwk(jwkPriv);
+
+    const texto = JSON.stringify(jwkPriv, null, 2);
+    $('out-privada').textContent = texto;
+    abrir('box-privada', true);
+    $('btn-baixar').onclick = () => {
+      baixar('gkhub-chave-privada.json', texto)
+        ? diz('msg-chave', 'Download disparado. Se nada apareceu, copie o texto acima.', 'bom')
+        : diz('msg-chave', 'Este navegador bloqueou o download. Copie o texto acima e salve à mão.', 'erro');
+    };
+    $('btn-copiar-priv').onclick = () => copiar(texto, 'msg-chave', 'Chave privada');
+
+    const baixou = baixar('gkhub-chave-privada.json', texto);
+    diz('msg-chave',
+      'Chave ' + apelido(chave.pub) + '… criada. '
+      + (baixou ? 'O download foi disparado — confira a pasta de downloads. ' : '')
+      + 'Se nenhum arquivo apareceu, copie o texto abaixo e salve você mesmo.',
+      'bom');
+
+    $('cx-nova').checked = false;
+    $('btn-gerar').disabled = true;
+  } catch (e) {
+    diz('msg-chave', 'Não consegui criar a chave: ' + (e && e.message ? e.message : e), 'erro');
+  }
 };
 
 $('arq').onchange = async (ev) => {
   const f = ev.target.files && ev.target.files[0];
   if (!f) return;
+  diz('msg-chave', 'Lendo…');
   try {
     const jwkPriv = JSON.parse(await f.text());
-    if (!jwkPriv.d) throw new Error('esse arquivo não tem chave privada');
+    if (!jwkPriv.d) throw new Error('esse arquivo não tem a parte privada (só serve para conferir, não para assinar)');
     await usarJwk(jwkPriv);
-    mostrar('out-chave', 'Chave carregada. Pronto para emitir.');
+    abrir('box-privada', false);
+    diz('msg-chave', 'Chave ' + apelido(chave.pub) + '… carregada.', 'bom');
   } catch (e) {
-    mostrar('out-chave', 'Não consegui ler o arquivo: ' + (e.message || e));
+    diz('msg-chave', 'Não consegui ler o arquivo: ' + (e && e.message ? e.message : e), 'erro');
   }
 };
 
-$('btn-emitir').onclick = async () => {
-  $('erro').textContent = '';
-  if (!chave) { $('erro').textContent = 'Carregue ou crie a chave privada primeiro.'; return; }
-
-  const plano = $('plano').value;
-  const clube = $('clube').value.trim();
+// ── 2. Emitir ───────────────────────────────────────────────────────
+async function assinar(plano, clube) {
   // Nonce aleatório de verdade: é ele que o app guarda para recusar o
   // mesmo código uma segunda vez.
   const nonce = b64url(crypto.getRandomValues(new Uint8Array(6)));
-
   const dados = { p: plano, n: nonce };
   if (clube) dados.c = clube;
-
   const corpo = b64url(new TextEncoder().encode(JSON.stringify(dados)));
   const sig = await crypto.subtle.sign(
     { name: 'ECDSA', hash: 'SHA-256' }, chave.priv, new TextEncoder().encode(corpo));
-  const codigo = 'GKH2.' + corpo + '.' + b64url(sig);
+  return 'GKH2.' + corpo + '.' + b64url(sig);
+}
 
-  const validade = plano === 'anual' ? '12 meses' : '1 mês';
-  const msg = 'Pagamento confirmado. Segue o código de ativação do GK Hub ('
-    + validade + '):\n\n' + codigo
-    + '\n\nNo app: Assinatura → "Informe o código de ativação" → colar → Ativar.';
+$('btn-emitir').onclick = async () => {
+  if (!chave) { diz('msg-emitir', 'Carregue ou crie a chave privada primeiro.', 'erro'); return; }
+  diz('msg-emitir', 'Assinando…');
+  try {
+    const plano = $('plano').value;
+    const clube = $('clube').value.trim();
+    const codigo = await assinar(plano, clube);
 
-  mostrar('out-codigo', msg);
-  try { navigator.clipboard.writeText(msg); } catch (e) {}
-  $('erro').textContent = '';
-  $('erro').style.color = 'inherit';
-  $('erro').textContent = 'Mensagem copiada — é só colar no WhatsApp do clube.'
-    + (clube ? '' : ' (Sem código do clube: este código serve em qualquer clube.)');
+    // Confere o próprio código antes de mostrar: um código que não passa
+    // na verificação não pode sair daqui achando que está certo.
+    const conf = await conferir(codigo);
+    if (!conf.ok) throw new Error('o código gerado não passou na conferência — não envie');
+
+    const validade = plano === 'anual' ? '12 meses' : '1 mês';
+    const msg = 'Pagamento confirmado. Segue o código de ativação do GK Hub ('
+      + validade + '):\n\n' + codigo
+      + '\n\nNo app: Assinatura → "Informe o código de ativação" → colar → Ativar.';
+
+    $('out-codigo').textContent = msg;
+    abrir('box-codigo', true);
+    $('btn-copiar-cod').onclick = () => copiar(msg, 'msg-emitir', 'Mensagem');
+
+    try {
+      await navigator.clipboard.writeText(msg);
+      diz('msg-emitir', 'Código emitido e mensagem copiada — é só colar no WhatsApp do clube.'
+        + (clube ? '' : ' Atenção: sem código do clube, ele serve em qualquer clube.'), 'bom');
+    } catch (e) {
+      diz('msg-emitir', 'Código emitido. Copie a mensagem abaixo no botão.'
+        + (clube ? '' : ' Atenção: sem código do clube, ele serve em qualquer clube.'), 'bom');
+    }
+  } catch (e) {
+    diz('msg-emitir', 'Não consegui emitir: ' + (e && e.message ? e.message : e), 'erro');
+  }
+};
+
+// ── 3. Conferir ─────────────────────────────────────────────────────
+async function conferir(codigo) {
+  const p = String(codigo || '').trim().split('.');
+  if (p.length !== 3 || p[0] !== 'GKH2') return { ok: false, motivo: 'não tem o formato GKH2.<dados>.<assinatura>' };
+  if (!chave) return { ok: false, motivo: 'nenhuma chave carregada para conferir' };
+  const pub = await crypto.subtle.importKey(
+    'jwk', chave.pub, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['verify']);
+  let valido = false;
+  try {
+    valido = await crypto.subtle.verify({ name: 'ECDSA', hash: 'SHA-256' }, pub,
+      deB64url(p[2]), new TextEncoder().encode(p[1]));
+  } catch (e) { return { ok: false, motivo: 'assinatura ilegível' }; }
+  if (!valido) return { ok: false, motivo: 'a assinatura não bate com a chave carregada' };
+  try {
+    const d = JSON.parse(new TextDecoder().decode(deB64url(p[1])));
+    return { ok: true, plano: d.p, clube: d.c || null };
+  } catch (e) { return { ok: false, motivo: 'os dados do código estão corrompidos' }; }
+}
+
+$('btn-conferir').onclick = async () => {
+  const r = await conferir($('conf-in').value);
+  if (!r.ok) { diz('msg-conf', 'Código NÃO vale: ' + r.motivo + '.', 'erro'); return; }
+  diz('msg-conf', 'Código válido · plano ' + r.plano + ' · '
+    + (r.clube ? 'amarrado ao clube ' + r.clube : 'serve em qualquer clube'), 'bom');
+};
+
+$('btn-copiar-pub').onclick = () => {
+  if (!chave) { diz('msg-pub', 'Carregue ou crie uma chave primeiro.', 'erro'); return; }
+  copiar($('out-publica').textContent, 'msg-pub', 'Linha');
 };
 </script>
 
