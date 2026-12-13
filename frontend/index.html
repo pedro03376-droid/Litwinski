@@ -686,13 +686,23 @@
       </div>
       <div class="card" style="margin-top:20px;">
         <div class="card-header"><span class="card-title"><svg class=ic><use href=#i-floppy-disk></use></svg> Backup e Dados</span></div>
-        <p style="color:var(--muted);font-size:13px;margin-bottom:14px;">Os dados ficam salvos neste navegador. Faça backup para não perder nada ao trocar de aparelho ou limpar o cache.</p>
+        <p style="color:var(--muted);font-size:13px;margin-bottom:10px;">Os dados ficam salvos neste navegador. Faça backup para não perder nada ao trocar de aparelho ou limpar o cache.</p>
+        <!-- Estado do backup em primeiro lugar, antes dos botões: a
+             pergunta que importa é "estou protegido?", não "o que posso
+             clicar?". Vermelho se passaram 3 dias, e diz o motivo quando
+             a última tentativa falhou. -->
+        <div id="backup-status" style="background:var(--card-2);border:1px solid var(--border);border-radius:10px;padding:10px 12px;margin-bottom:12px;"></div>
+        <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:12px;">
+          <button class="btn btn-primary btn-sm" id="bk-agora-btn" onclick="backupAgora()"><svg class=ic><use href=#i-cloud-arrow-up></use></svg> Fazer backup agora</button>
+        </div>
         <div style="display:flex;gap:10px;flex-wrap:wrap;">
           <button class="btn btn-primary btn-sm" onclick="exportBackupSecure()"><svg class=ic><use href=#i-lock></use></svg> Backup protegido (senha)</button>
           <button class="btn btn-secondary btn-sm" onclick="exportBackup()"><svg class=ic><use href=#i-download-simple></use></svg> Exportar backup (.json)</button>
           <label class="btn btn-secondary btn-sm" style="cursor:pointer;"><svg class=ic><use href=#i-upload-simple></use></svg> Importar backup<input type="file" accept="application/json,.json,.gkhub" style="display:none;" onchange="importBackupFile(this)"></label>
           <button class="btn btn-secondary btn-sm" onclick="cloudSyncNow()"><svg class=ic><use href=#i-arrows-clockwise></use></svg> Sincronizar agora</button>
-          <button class="btn btn-secondary btn-sm" onclick="cloudBackup()"><svg class=ic><use href=#i-cloud-arrow-up></use></svg> Backup na nuvem</button>
+          <!-- "Backup na nuvem" saiu: fazia o mesmo que o botão de cima,
+               só que sem histórico e sem dizer se deu certo. Dois botões
+               parecidos com comportamentos diferentes é convite a erro. -->
           <button class="btn btn-secondary btn-sm" onclick="cloudRestore()"><svg class=ic><use href=#i-cloud-arrow-up></use></svg> Restaurar da nuvem</button>
           <button class="btn btn-ghost btn-sm" onclick="loadSampleData()"><svg class=ic><use href=#i-sparkle></use></svg> Carregar dados de exemplo</button>
           <button class="btn btn-ghost btn-sm" onclick="verificarDados()"><svg class=ic><use href=#i-magnifying-glass></use></svg> Verificar dados</button>

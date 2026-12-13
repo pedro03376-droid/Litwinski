@@ -1909,7 +1909,7 @@ function navigate(page) {
   if (page === 'notificacoes') renderNotificacoes();
   if (page === 'central-relatorios') renderCentralRelatorios();
   if (page === 'auditoria') renderAuditoria();
-  if (page === 'clube') { renderClube(); _lgpdPopulate(); _renderClubKey(); }
+  if (page === 'clube') { renderClube(); _lgpdPopulate(); _renderClubKey(); _bkRenderStatus(); }
   if (page === 'lesoes') renderLesoes();
   if (page === 'pid') renderPID();
   // Recompute scroll-helper visibility after the page renders (charts/data
@@ -8677,7 +8677,11 @@ function mcSalvarEFechar() {
       cloudSet('partidas',partidas[pIdx]);
     }
   }
-  toast(`${finalSegmentos.length} scout(s) salvos com sucesso!`,'success');
+  toast(`${finalSegmentos.length} scout(s) salvos.`,'success');
+  // O jogo que acabou de ser salvo é o dado mais novo do dia, e o snapshot
+  // da manhã é anterior a ele. Novo snapshot agora, para que uma pane no
+  // aparelho esta noite não custe a partida inteira.
+  _bkAposJogo();
   closeModal('modal-mc-relatorio');
   mcPendingSegmentos=null; mcPendingPId=null;
   // Reset UI
@@ -13946,7 +13950,18 @@ async function cloudBackup() {
 async function cloudRestore() {
   if (!rtdbUrl) { toast('Conecte o Firebase (aba Nuvem) primeiro.', 'info'); return; }
   if (!confirm('Restaurar da nuvem vai SOBRESCREVER os dados locais. Continuar?')) return;
-  try { const snap = await rtdbGet(_cp('/backups/latest')); if (!snap) { toast('Nenhum backup na nuvem ainda.', 'info'); return; } _gkRestore(snap); toast('Restaurado da nuvem! Recarregando…', 'success'); setTimeout(() => location.reload(), 900); }
+  try {
+    // 'latest' existe só nos clubes antigos; hoje o backup grava apenas o
+    // histórico. Tenta os dois, nessa ordem, para não quebrar ninguém.
+    let snap = await rtdbGet(_cp('/backups/latest'));
+    if (!snap) {
+      const keys = await _rtdbShallow(_cp('/backups/history'));
+      const dias = keys ? Object.keys(keys).sort() : [];
+      if (dias.length) snap = await rtdbGet(_cp('/backups/history/' + dias[dias.length-1]));
+    }
+    if (!snap) { toast('Nenhum backup na nuvem ainda.', 'info'); return; }
+    _gkRestore(snap); toast('Restaurado da nuvem. Recarregando…', 'success'); setTimeout(() => location.reload(), 900);
+  }
   catch (e) { toast(e.message==="PERMISSAO" ? "Sincronização bloqueada pelas regras do Firebase (veja as instruções). Seus dados continuam salvos neste aparelho." : 'Não foi possível restaurar da nuvem.', 'error'); }
 }
 // Lista só as CHAVES de um caminho (shallow) — leve, não baixa o conteúdo.
@@ -13958,23 +13973,131 @@ async function _rtdbShallow(path) {
 }
 
 // Backup AUTOMÁTICO diário na nuvem, com histórico (mantém os últimos 10).
-async function _autoBackup() {
-  if (!rtdbUrl) return;
+/* ── Backup automático ─────────────────────────────────────────────────
+   Guarda o ESTADO de cada dia, para dar para voltar atrás. Não confundir
+   com a sincronização: ela copia cada alteração na hora, então o dado do
+   jogo de hoje já está na nuvem — mas uma exclusão errada também. O
+   snapshot é o que permite desfazer isso.
+
+   Falhar em silêncio aqui é pior que não ter backup: o técnico acreditaria
+   estar protegido. Toda tentativa deixa rastro, e o estado aparece na tela
+   de Clube.                                                             */
+const _BK_STATUS_KEY = 'gkhub_backup_status';
+function _bkStatus() {
+  try { return JSON.parse(localStorage.getItem(_BK_STATUS_KEY) || 'null') || {}; }
+  catch (e) { return {}; }
+}
+function _bkSetStatus(o) {
+  try { localStorage.setItem(_BK_STATUS_KEY, JSON.stringify(o)); } catch (e) {}
+  try { _bkRenderStatus(); } catch (e) {}
+}
+function _bkMotivo(e) {
+  const m = String((e && e.message) || e || '');
+  if (/PERMISSAO/i.test(m)) return 'as regras do Firebase recusaram a gravação';
+  if (/quota|QUOTA/i.test(m)) return 'o espaço na nuvem acabou';
+  if (/Failed to fetch|NetworkError|network/i.test(m)) return 'sem conexão com a nuvem';
+  return m.slice(0, 80) || 'erro desconhecido';
+}
+
+async function _autoBackup(forcar) {
+  if (!rtdbUrl) {
+    _bkSetStatus(Object.assign(_bkStatus(), { ok: false, at: Date.now(),
+      erro: 'nuvem não conectada' }));
+    return false;
+  }
+  const last = +(localStorage.getItem('gkhub_last_autobackup') || 0);
+  // Diário no uso normal; forçado, no máximo de hora em hora. O limite
+  // existe para que salvar cinco scouts seguidos não dispare cinco envios.
+  const intervalo = forcar ? 3600e3 : 20 * 3600e3;
+  if (Date.now() - last < intervalo) return false;
   try {
-    const last = +(localStorage.getItem('gkhub_last_autobackup') || 0);
-    if (Date.now() - last < 20 * 3600e3) return;   // no máximo 1 por dia
     await _ensureClubMembership();
     const day = new Date().toISOString().slice(0, 10);
     const snap = _gkSnapshot();
+    // Uma gravação só. Antes o mesmo arquivo ia para 'history' e para
+    // 'latest' — metade do tráfego era cópia, e num celular no 4G da
+    // quadra isso é dinheiro e tempo. Quem lê 'latest' agora cai no dia
+    // mais recente do histórico.
     await rtdbPut(_cp('/backups/history/' + day), snap);
-    await rtdbPut(_cp('/backups/latest'), snap);
     localStorage.setItem('gkhub_last_autobackup', String(Date.now()));
-    // Prune: mantém os 10 mais recentes.
+    _bkSetStatus({ ok: true, at: Date.now(), dia: day,
+                   kb: Math.round(JSON.stringify(snap).length / 1024), erro: '' });
+    // Mantém os 10 dias mais recentes.
     try {
       const keys = await _rtdbShallow(_cp('/backups/history'));
       if (keys) { const ds = Object.keys(keys).sort(); while (ds.length > 10) { const k = ds.shift(); await rtdbDelete(_cp('/backups/history/' + k)); } }
     } catch (e) {}
-  } catch (e) { /* silencioso: nunca bloqueia o app */ }
+    return true;
+  } catch (e) {
+    const st = _bkStatus();
+    _bkSetStatus(Object.assign({}, st, { ok: false, at: Date.now(), erro: _bkMotivo(e) }));
+    return false;
+  }
+}
+
+/* Um backup que falha calado é pior que não ter backup: o técnico acredita
+   estar protegido. Mas avisar a cada falha enche a tela de alerta que ele
+   aprende a ignorar — e aí volta ao mesmo lugar. O meio: uma vez por
+   sessão, e só quando já passou tempo demais de verdade.               */
+let _bkJaAvisou = false;
+function _bkAvisarSeVelho() {
+  if (_bkJaAvisou || !rtdbUrl) return;
+  const ultimo = +(localStorage.getItem('gkhub_last_autobackup') || 0);
+  const st = _bkStatus();
+  const dias = ultimo ? Math.floor((Date.now() - ultimo) / 86400e3) : 999;
+  if (dias < 3) return;
+  _bkJaAvisou = true;
+  const motivo = (st && st.ok === false && st.erro) ? ' (' + st.erro + ')' : '';
+  toast(ultimo
+    ? 'Seu último backup na nuvem tem ' + dias + ' dias' + motivo + '. Abra Clube → Backup.'
+    : 'Nenhum backup na nuvem ainda' + motivo + '. Abra Clube → Backup.', 'error');
+}
+
+// Depois de encerrar um jogo o dado mais valioso do dia acabou de nascer.
+// O snapshot da manhã é anterior a ele, então vale um novo.
+function _bkAposJogo() {
+  try { setTimeout(() => { _autoBackup(true); }, 1500); } catch (e) {}
+}
+
+// Linha de status onde o técnico olha: diz QUANDO foi o último backup que
+// deu certo, e o que houve quando não deu.
+function _bkRenderStatus() {
+  const el = document.getElementById('backup-status');
+  if (!el) return;
+  const st = _bkStatus();
+  const ultimo = +(localStorage.getItem('gkhub_last_autobackup') || 0);
+  const dias = ultimo ? Math.floor((Date.now() - ultimo) / 86400e3) : null;
+  let cor = 'var(--success)', icone = 'i-check-circle', txt;
+  if (!ultimo) {
+    cor = 'var(--muted)'; icone = 'i-package';
+    txt = 'Nenhum backup na nuvem ainda.';
+  } else if (dias >= 3) {
+    cor = 'var(--error)'; icone = 'i-warning';
+    txt = 'Último backup há ' + dias + ' dias — ' + new Date(ultimo).toLocaleString('pt-BR') + '.';
+  } else {
+    txt = 'Último backup: ' + new Date(ultimo).toLocaleString('pt-BR') +
+          (st.kb ? ' · ' + st.kb + ' KB' : '');
+  }
+  const falha = (st && st.ok === false && st.erro)
+    ? '<div style="font-size:11px;color:var(--error);margin-top:4px;">A última tentativa falhou: ' +
+      _esc(st.erro) + '. Os dados seguem salvos neste aparelho.</div>' : '';
+  el.innerHTML =
+    '<div style="display:flex;align-items:center;gap:8px;font-size:12px;color:' + cor + ';">' +
+      '<svg class=ic><use href=#' + icone + '></use></svg><span>' + _esc(txt) + '</span>' +
+    '</div>' + falha;
+}
+
+// Botão: backup agora, com resposta imediata.
+async function backupAgora() {
+  const btn = document.getElementById('bk-agora-btn');
+  if (btn) { btn.disabled = true; btn.textContent = 'Enviando…'; }
+  localStorage.removeItem('gkhub_last_autobackup');   // ignora o limite de tempo
+  const ok = await _autoBackup(true);
+  if (btn) { btn.disabled = false; btn.textContent = 'Fazer backup agora'; }
+  const st = _bkStatus();
+  if (ok) toast('Backup enviado para a nuvem.', 'success');
+  else toast('Backup não enviado: ' + (st.erro || 'tente de novo em instantes') + '.', 'error');
+  try { renderBackupHistory(); } catch (e) {}
 }
 
 // Lista o histórico de backups da nuvem na tela de Config.
@@ -15358,7 +15481,9 @@ try { _updateScrollUI(); setTimeout(_updateScrollUI, 700); } catch (e) {}
 initFirebaseFromStorage();
 // Baixa (mescla) os dados da nuvem ao abrir — quem entra pela 1ª vez já vê o clube
 try { cloudPullCore(false); } catch (e) {}
-try { setTimeout(() => { _autoBackup(); }, 6000); } catch (e) {}   // backup automático diário (nuvem)
+// Backup automático diário, e um aviso se já faz tempo demais. O aviso vem
+// DEPOIS da tentativa: se o backup de hoje der certo, não há o que avisar.
+try { setTimeout(() => { _autoBackup().then(() => _bkAvisarSeVelho()); }, 6000); } catch (e) {}
 try { setTimeout(() => { _registerUsage(); }, 4000); } catch (e) {}   // registro central de uso (admin)
 try { _photosBoot(); } catch (e) {}   // IndexedDB: hidrata cache de fotos + migra inline->ref
 try { setTimeout(_maybeShowWelcome, 2500); } catch (e) {}
@@ -15427,7 +15552,7 @@ if ('serviceWorker' in navigator) {
 }
 
 // Versão do app (bate com o cache do Service Worker). Atualize junto com sw.js.
-const APP_VERSION = 'v194';
+const APP_VERSION = 'v195';
 try {
   const _vEl = document.getElementById('app-version');
   if (_vEl) _vEl.textContent = APP_VERSION;
