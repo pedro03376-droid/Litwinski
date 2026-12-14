@@ -626,31 +626,44 @@ function _today() { return new Date().toISOString().slice(0, 10); }
 function _seasons() { return DB.seasons.slice().sort((a, b) => String(b.inicio || '').localeCompare(String(a.inicio || ''))); }
 function _activeSeason() { return DB.seasons.find(s => s.active) || null; }
 
-/* ── O grupo "Sistema" do menu ─────────────────────────────────────── */
-const _NAV_SISTEMA_KEY = 'gkhub_nav_sistema';
-function _navSistemaAberto() {
-  try { return localStorage.getItem(_NAV_SISTEMA_KEY) === '1'; } catch (e) { return false; }
+/* ── Grupos do menu que abrem e fecham ─────────────────────────────────
+   Um grupo é um botão <nav-grupo> + um contêiner de itens. Cada um
+   lembra se está aberto; "Principal" nasce aberto (é o uso diário) e
+   "Sistema" nasce fechado (config, auditoria, nuvem — ninguém abre
+   todo dia e oito linhas sempre visíveis empurravam o resto da tela). */
+const _NAV_GRUPOS = {
+  principal: { padrao: true },
+  sistema:   { padrao: false },
+};
+function _navGrupoAberto(nome) {
+  const cfg = _NAV_GRUPOS[nome] || { padrao: false };
+  try {
+    const v = localStorage.getItem('gkhub_nav_' + nome);
+    return v === null ? cfg.padrao : v === '1';
+  } catch (e) { return cfg.padrao; }
 }
-function _navSistemaAplicar(aberto) {
-  const cx = document.getElementById('nav-sistema');
-  const bt = document.getElementById('nav-sistema-btn');
+function _navGrupoAplicar(nome, aberto) {
+  const cx = document.getElementById('nav-' + nome);
+  const bt = document.getElementById('nav-' + nome + '-btn');
   if (!cx || !bt) return;
   cx.hidden = !aberto;
   bt.setAttribute('aria-expanded', aberto ? 'true' : 'false');
 }
-function toggleNavSistema() {
-  const novo = !_navSistemaAberto();
-  try { localStorage.setItem(_NAV_SISTEMA_KEY, novo ? '1' : '0'); } catch (e) {}
-  _navSistemaAplicar(novo);
+function toggleNavGrupo(nome) {
+  const novo = !_navGrupoAberto(nome);
+  try { localStorage.setItem('gkhub_nav_' + nome, novo ? '1' : '0'); } catch (e) {}
+  _navGrupoAplicar(nome, novo);
 }
-// Estar numa página de dentro do grupo e o grupo fechado deixaria o menu
-// sem marcar onde o usuário está. Nesse caso abre, sem gravar preferência:
+// Estar numa página de dentro de um grupo fechado deixaria o menu sem
+// marcar onde o usuário está. Nesse caso abre, sem gravar preferência:
 // é correção de contexto, não escolha dele.
-function _navSistemaSincronizar(page) {
-  const cx = document.getElementById('nav-sistema');
-  if (!cx) return;
-  const dentro = !!cx.querySelector('[data-page="' + page + '"]');
-  _navSistemaAplicar(dentro ? true : _navSistemaAberto());
+function _navGruposSincronizar(page) {
+  Object.keys(_NAV_GRUPOS).forEach((nome) => {
+    const cx = document.getElementById('nav-' + nome);
+    if (!cx) return;
+    const dentro = !!cx.querySelector('[data-page="' + page + '"]');
+    _navGrupoAplicar(nome, dentro ? true : _navGrupoAberto(nome));
+  });
 }
 
 function updateTopbarSeason() {
@@ -1902,7 +1915,7 @@ function navigate(page) {
   document.querySelector(`[data-page="${page}"]`)?.classList.add('active');
   document.getElementById('topbar-title').textContent = pageTitles[page] || page;
   document.getElementById('sidebar').classList.remove('open');
-  _navSistemaSincronizar(page);
+  _navGruposSincronizar(page);
   // Sair do Match Center com a pergunta "onde entrou?" aberta deixaria o
   // botão flutuante escondido no app inteiro. Fecha a pergunta e devolve.
   const _zc = document.getElementById('mc-zona-gol-card');
@@ -6985,9 +6998,46 @@ function _rptAcento(clb) {
   return rgb;
 }
 
+/* As fontes padrão do jsPDF (Helvetica em WinAnsi) não têm glifo para
+   seta, triângulo ou check. Pedir "7,1 → 6,0" devolve "7,1 !' 6,0" no
+   papel: lixo visível num documento que o clube pode imprimir e levar
+   para uma reunião. Acento português passa (está em Latin-1); o que não
+   passa é trocado por equivalente legível, e o que sobra é removido em
+   vez de virar caractere aleatório. */
+const _PDF_GLIFO = {
+  '→': '->', '←': '<-', '⇒': '=>', '↑': '+', '↓': '-',
+  '▲': '^', '▼': 'v', '●': '*', '■': '-',
+  '✓': 'OK', '✔': 'OK', '✕': 'x', '✗': 'x',
+  '≥': '>=', '≤': '<=', '≠': '!=', '≈': '~',
+};
+/* O que o jsPDF DESENHA além do Latin-1: a faixa 0x80–0x9F do
+   Windows-1252, que traz travessão, aspas curvas, reticências e bullet.
+   Sem esta lista a primeira versão desta função apagou todo travessão do
+   documento — inclusive o "—" que significa "sem registro" numa tabela,
+   deixando a célula VAZIA. Vazio e "sem registro" não são a mesma coisa
+   para quem lê, e era justamente a confusão que o relatório evita. */
+const _PDF_EXTRA = '€‚ƒ„…†‡ˆ‰Š‹ŒŽ‘’“”•–—˜™š›œžŸ';
+const _PDF_FORA = new RegExp('[^\\u0000-\\u00FF' + _PDF_EXTRA + ']', 'g');
+function _pdfTexto(v) {
+  if (v == null) return v;
+  let s = String(v);
+  Object.keys(_PDF_GLIFO).forEach(k => { if (s.indexOf(k) >= 0) s = s.split(k).join(_PDF_GLIFO[k]); });
+  // Sobrou algo que a fonte não desenha? Sai. Melhor uma palavra a menos
+  // que um símbolo trocado no meio de um número.
+  return s.replace(_PDF_FORA, '');
+}
+
 function _pdfReport(title, subtitle) {
   const { jsPDF } = window.jspdf;
   const doc = new jsPDF({ orientation:'portrait', unit:'mm', format:'a4' });
+  // Tudo que for escrito passa pelo saneador — inclusive o que vier de
+  // código futuro que não souber desta limitação.
+  const _textoOriginal = doc.text.bind(doc);
+  doc.text = function (t) {
+    const args = [].slice.call(arguments);
+    args[0] = Array.isArray(t) ? t.map(_pdfTexto) : _pdfTexto(t);
+    return _textoOriginal.apply(null, args);
+  };
   const W=210, H=297, M=18, FTR=14;          // margem maior: documento respira
   const sF=c=>doc.setFillColor(c[0],c[1],c[2]);
   const sT=c=>doc.setTextColor(c[0],c[1],c[2]);
@@ -7057,6 +7107,15 @@ function _pdfReport(title, subtitle) {
 
     table(opts){
       opts = opts || {};
+      // autoTable desenha por conta própria, sem passar pelo doc.text
+      // saneado acima — então as células são limpas aqui.
+      const limpar = (linhas) => (linhas || []).map(l => (l || []).map(c => (
+        (c && typeof c === 'object' && c.content != null)
+          ? Object.assign({}, c, { content: _pdfTexto(c.content) })
+          : _pdfTexto(c)
+      )));
+      if (opts.head) opts.head = limpar(opts.head);
+      if (opts.body) opts.body = limpar(opts.body);
       // Número alinha à direita sozinho: coluna de dado se lê na vertical,
       // e desalinhada obriga o olho a procurar a vírgula em cada linha.
       const corpo = opts.body || [];
@@ -7237,17 +7296,119 @@ function _pdfReport(title, subtitle) {
 }
 function _rptDate(){ return new Date().toISOString().slice(0,10); }
 
+/* ── Ficha completa de uma goleira, para o Relatório Geral ────────────
+   Junta num lugar só o que estava espalhado: scout, treino e lesão.
+
+   Duas regras valem em tudo que sai daqui:
+   1. Percentual e média NUNCA aparecem sem o denominador ao lado. "72%"
+      sozinho tanto pode ser 18 de 25 quanto 2 de 3, e no segundo caso
+      não quer dizer nada.
+   2. Falta de registro não vira zero. Zero é uma medida ("não sofreu
+      gol nenhum"); sem registro é ausência de medida. O relatório diz
+      "sem registro" e lista as lacunas no fim.                        */
+function _fichaGoleira(g) {
+  const scouts = DB.scouts.filter(s => s.goalkeeperId === g.id);
+  const soma = (k) => scouts.reduce((a, s) => a + (+s[k] || 0), 0);
+  const notas = scouts.map(calcPerformance).filter(n => n !== null);
+
+  const defTipos = { dad: 'Alta direita', dae: 'Alta esquerda', dbd: 'Baixa direita',
+                     dbe: 'Baixa esquerda', dc: 'Central', d1x1: '1×1', esq: 'Esquadro' };
+  const defesas = Object.keys(defTipos).reduce((a, k) => a + soma(k), 0);
+  const golTipos = { gda: 'Dentro da área', gfa: 'Fora da área', gpe: 'Pênalti', gfl: 'Falta' };
+  const gols = Object.keys(golTipos).reduce((a, k) => a + soma(k), 0);
+
+  const zonas   = { gzae: 'Alta esquerda', gzc: 'Central', gzad: 'Alta direita',
+                    gzbe: 'Baixa esquerda', gzbd: 'Baixa direita' };
+  const origens = { go1x1: '1×1', gocur: 'Curta (na área)', gomed: 'Média distância', golon: 'Longa distância' };
+  const zTot = Object.keys(zonas).reduce((a, k) => a + soma(k), 0);
+  const oTot = Object.keys(origens).reduce((a, k) => a + soma(k), 0);
+
+  const maoC = soma('dmc'), maoT = maoC + soma('dme');
+  const peC  = soma('dpc'), peT  = peC + soma('dpe');
+
+  // Evolução: primeira metade contra segunda. Com menos de 4 jogos a
+  // diferença entre as metades é ruído, não tendência — então não sai.
+  let evolucao = null;
+  if (notas.length >= 4) {
+    const meio = Math.ceil(notas.length / 2);
+    const m = (a) => Math.round((a.reduce((x, y) => x + y, 0) / a.length) * 10) / 10;
+    const ini = m(notas.slice(0, meio)), fim = m(notas.slice(-meio));
+    evolucao = { ini, fim, delta: Math.round((fim - ini) * 10) / 10, jogos: notas.length };
+  }
+
+  // Treino
+  const sess = DB.load('tp_sessions') || [];
+  const tr = { presencas: 0, faltas: 0, rpeSoma: 0, rpeN: 0, carga: 0 };
+  sess.forEach(t => {
+    (t.attendance || []).forEach(a => {
+      if (a.goalkeeperId !== g.id) return;
+      if (a.status === 'present' || a.status === 'presente') tr.presencas++; else tr.faltas++;
+    });
+    (t.rpe || []).forEach(r => {
+      if (r.goalkeeperId !== g.id) return;
+      tr.carga += (+r.workload || 0);
+      if (r.value != null) { tr.rpeSoma += (+r.value || 0); tr.rpeN++; }
+    });
+  });
+  tr.chamadas = tr.presencas + tr.faltas;
+  tr.carga = Math.round(tr.carga);
+
+  const lesoes = (DB.lesoes || []).filter(l => l.gkId === g.id);
+  const metas  = (DB.pid || []).filter(p => p.gkId === g.id);
+
+  // Lacunas: o que o relatório NÃO pôde dizer, e por quê.
+  const lacunas = [];
+  if (!scouts.length) lacunas.push('nenhum scout registrado — todos os números de jogo ficam em branco');
+  if (scouts.length && !notas.length) lacunas.push('há scout, mas nenhum com dado suficiente para gerar nota');
+  if (scouts.length && zTot === 0) lacunas.push('nenhum gol com a zona do gol marcada — o mapa do gol fica vazio');
+  if (scouts.length && oTot === 0) lacunas.push('nenhum gol com a origem marcada — não dá para separar 1×1 de chute longo');
+  if (!tr.chamadas) lacunas.push('nenhuma chamada de treino registrada');
+  else if (!tr.rpeN) lacunas.push('presença registrada, mas nenhuma PSE — não há leitura de carga');
+
+  return {
+    g, scouts, notas, soma,
+    jogos: scouts.length,
+    defTipos, defesas, golTipos, gols, zonas, origens, zTot, oTot,
+    finalizacoes: defesas + gols,
+    maoC, maoT, peC, peT,
+    media: notas.length ? Math.round((notas.reduce((a, b) => a + b, 0) / notas.length) * 10) / 10 : null,
+    melhor: notas.length ? Math.max(...notas) : null,
+    pior: notas.length ? Math.min(...notas) : null,
+    evolucao, treino: tr, lesoes, metas, lacunas,
+  };
+}
+
+// Percentual com o denominador colado. Sem amostra, devolve o motivo.
+function _pctCom(parte, total, unidade) {
+  if (!total) return '— (sem registro)';
+  return Math.round((parte / total) * 100) + '% (' + parte + ' de ' + total + (unidade ? ' ' + unidade : '') + ')';
+}
+
 function pdfGeral() {
   if (!window.jspdf) { toast('Biblioteca PDF não carregada','error'); return; }
   const goleiras = DB.goleiras;
   if (!goleiras.length) { toast('Nenhuma goleira cadastrada','error'); return; }
-  const R = _pdfReport('Relatório Geral');
-  const rows = goleiras.map(g => {
-    const avg = avgPerformance(g.id); const { label } = classifyPerf(avg);
-    return [g.nome, g.equipe||'—', g.categoria||'—', avg!==null?avg:'—', avg!==null?label:'—'];
+  const R = _pdfReport('Relatório Geral', 'Elenco e ficha de cada goleiro(a)');
+  const fichas = goleiras.map(_fichaGoleira);
+  const rows = fichas.map(f => {
+    const avg = avgPerformance(f.g.id); const { label } = classifyPerf(avg);
+    return [
+      f.g.nome,
+      f.g.equipe || '—',
+      f.g.categoria || '—',
+      f.jogos || '—',
+      avg !== null ? String(avg).replace('.', ',') : '—',
+      f.defesas || '—',
+      f.gols || '—',
+      f.finalizacoes ? Math.round((f.defesas / f.finalizacoes) * 100) + '%' : '—',
+      avg !== null ? label : '—',
+    ];
   });
   R.section('Elenco — Performance');
-  R.table({ head: [['Goleiro(a)','Equipe','Categoria','Nota','Classificação']], body: rows });
+  R.table({ head: [['Goleiro(a)','Equipe','Categoria','Jogos','Nota','Defesas','Gols','% def.','Classificação']], body: rows });
+  R.nota('"Jogos" é o número de scouts registrados, não de partidas do clube. '
+       + '"% def." é defesas ÷ (defesas + gols sofridos) — compare só entre linhas com número de jogos parecido. '
+       + 'Traço significa sem registro, não zero.');
   // ── Gráficos: comparativo do elenco ──
   const comp = goleiras.map(g => {
     const sc = _mergeScouts(DB.scouts.filter(s => s.goalkeeperId === g.id));
@@ -7274,6 +7435,199 @@ function pdfGeral() {
   R.section('Resumo', _RPT.green);
   R.table({ body: [['Total de goleiras', goleiras.length],['Partidas', DB.partidas.length],['Scouts', DB.scouts.length]],
     columnStyles: { 0: { fontStyle:'bold', textColor:_RPT.blueLt } } });
+
+  // ── Uma ficha por goleira ──────────────────────────────────────────
+  // Cada uma começa em página nova: a ficha é o que o técnico destaca
+  // para conversar com a atleta, e meia ficha no pé da página anterior
+  // não serve para isso.
+  fichas.forEach((f) => {
+    const g = f.g;
+    R.doc.addPage();
+    R.y = 24;
+
+    const idade = g.nasc ? (() => {
+      const n = new Date(g.nasc), h = new Date();
+      let a = h.getFullYear() - n.getFullYear();
+      const m = h.getMonth() - n.getMonth();
+      if (m < 0 || (m === 0 && h.getDate() < n.getDate())) a--;
+      return a >= 0 && a < 120 ? a + ' anos' : null;
+    })() : null;
+    const sub = [g.equipe, g.categoria, g.naipe, idade,
+                 g.num ? 'camisa ' + g.num : null].filter(Boolean).join(' · ');
+    R.athleteHero(g, sub || 'Sem dados de ficha');
+
+    R.kpiRow([
+      { label: 'Jogos com scout', value: f.jogos || '—' },
+      { label: 'Nota média', value: f.media != null ? String(f.media).replace('.', ',') : '—',
+        sub: f.notas.length ? 'de ' + f.notas.length + ' jogo(s)' : 'sem nota' },
+      { label: '% de defesa', value: f.finalizacoes ? Math.round((f.defesas / f.finalizacoes) * 100) + '%' : '—',
+        sub: f.finalizacoes ? f.defesas + ' de ' + f.finalizacoes + ' finalizações' : 'sem registro' },
+      { label: 'Gols sofridos', value: f.jogos ? f.gols : '—' },
+    ]);
+
+    // Nada registrado: diz isso e passa para a próxima. Tabelas de zeros
+    // fariam a ficha parecer cheia de informação que não existe.
+    if (!f.jogos) {
+      R.paragraph('Sem scout registrado para ' + g.nome + '. Os blocos de jogo desta ficha '
+        + 'só aparecem depois do primeiro scout salvo.');
+      if (f.treino.chamadas) {
+        R.section('Treino', _RPT.green);
+        R.table({ body: [
+          ['Presença', _pctCom(f.treino.presencas, f.treino.chamadas, 'chamadas')],
+          ['PSE média', f.treino.rpeN ? (Math.round((f.treino.rpeSoma / f.treino.rpeN) * 10) / 10 + ' (de ' + f.treino.rpeN + ' registro(s))') : '— (sem registro)'],
+          ['Carga acumulada', f.treino.carga ? f.treino.carga + ' UA' : '— (sem registro)'],
+        ], columnStyles: { 0: { fontStyle: 'bold' } } });
+      }
+      if (f.lacunas.length) { R.section('O que falta registrar', _RPT.amber); R.bullets(f.lacunas); }
+      return;
+    }
+
+    // ── Defesas por tipo ──
+    R.section('Defesas — por tipo');
+    R.table({
+      head: [['Tipo', 'Nº', 'Do total de defesas']],
+      body: Object.keys(f.defTipos).map(k => [
+        f.defTipos[k], f.soma(k),
+        f.defesas ? Math.round((f.soma(k) / f.defesas) * 100) + '%' : '—',
+      ]).concat([[{ content: 'Total', styles: { fontStyle: 'bold' } },
+                  { content: f.defesas, styles: { fontStyle: 'bold' } }, '100%']]),
+    });
+
+    // ── Gols sofridos ──
+    R.section('Gols sofridos', _RPT.red || _RPT.ink);
+    R.table({
+      head: [['Como veio', 'Nº']],
+      body: Object.keys(f.golTipos).map(k => [f.golTipos[k], f.soma(k)])
+        .concat([[{ content: 'Total', styles: { fontStyle: 'bold' } },
+                  { content: f.gols, styles: { fontStyle: 'bold' } }]]),
+    });
+
+    if (f.zTot || f.oTot) {
+      R.table({
+        head: [['Onde entrou (gol)', 'Nº', 'De onde saiu (quadra)', 'Nº']],
+        body: (() => {
+          const z = Object.keys(f.zonas), o = Object.keys(f.origens);
+          const n = Math.max(z.length, o.length);
+          const linhas = [];
+          for (let i = 0; i < n; i++) {
+            linhas.push([
+              z[i] ? f.zonas[z[i]] : '', z[i] ? f.soma(z[i]) : '',
+              o[i] ? f.origens[o[i]] : '', o[i] ? f.soma(o[i]) : '',
+            ]);
+          }
+          return linhas;
+        })(),
+      });
+      R.nota('Zona e origem são marcadas gol a gol no Match Center. '
+           + 'Marcados: ' + f.zTot + ' de ' + f.gols + ' na zona, ' + f.oTot + ' de ' + f.gols + ' na origem. '
+           + 'O que não foi marcado não entra aqui — e por isso as colunas podem somar menos que o total.');
+    } else if (f.gols) {
+      R.nota('Nenhum destes ' + f.gols + ' gols teve zona ou origem marcada, então não há mapa para esta goleira.');
+    }
+
+    // ── Com a bola ──
+    R.section('Com a bola', _RPT.cyan);
+    R.table({
+      body: [
+        ['Distribuição de mão', _pctCom(f.maoC, f.maoT, 'tentativas')],
+        ['Distribuição de pé', _pctCom(f.peC, f.peT, 'tentativas')],
+        ['Interceptações', f.soma('int')],
+        ['Saídas do gol', f.soma('sai')],
+        ['Posicionamento (esq. / dir.)', f.soma('pose') + ' / ' + f.soma('posd')],
+      ],
+      columnStyles: { 0: { fontStyle: 'bold' } },
+    });
+
+    // ── Chutes sofridos por tipo ──
+    const tc = { tchmed: 'Chute de média', tc1x1: '1×1', tchala: 'Chute de ala', tchst: 'Segunda trave' };
+    const tcTot = Object.keys(tc).reduce((a, k) => a + f.soma(k), 0);
+    if (tcTot) {
+      R.section('Finalizações enfrentadas');
+      R.table({ head: [['Tipo', 'Nº']], body: Object.keys(tc).map(k => [tc[k], f.soma(k)]) });
+    }
+
+    // ── Nota e evolução ──
+    if (f.notas.length) {
+      R.section('Nota', _RPT.green);
+      R.table({
+        body: [
+          ['Média', String(f.media).replace('.', ',') + ' (de ' + f.notas.length + ' jogo(s))'],
+          ['Melhor', String(f.melhor).replace('.', ',')],
+          ['Pior', String(f.pior).replace('.', ',')],
+          ['Evolução', f.evolucao
+            // Uma casa decimal sempre: "7,1 -> 6" e "7,1 -> 6,0" são o
+            // mesmo número, mas o primeiro parece dado truncado.
+            ? (f.evolucao.ini.toFixed(1).replace('.', ',') + ' → ' + f.evolucao.fim.toFixed(1).replace('.', ',')
+               + ' (' + (f.evolucao.delta >= 0 ? '+' : '') + f.evolucao.delta.toFixed(1).replace('.', ',') + ')'
+               + ' · 1ª contra 2ª metade de ' + f.evolucao.jogos + ' jogos')
+            : '— precisa de 4 jogos; com menos, a diferença é ruído'],
+        ],
+        columnStyles: { 0: { fontStyle: 'bold' } },
+      });
+      if (f.notas.length >= 2) {
+        try {
+          // Uma barra por jogo, na ordem em que foram registrados. Verde
+          // acima da média da goleira, cinza abaixo: a comparação é com
+          // ela mesma, não com um alvo inventado.
+          R.chartFull('NOTA JOGO A JOGO', R.acento, _pdfBarChart(
+            f.notas.map((_, i) => String(i + 1)),
+            f.notas.map(n => Math.round(n * 10) / 10),
+            f.notas.map(n => (n >= f.media ? '#146E4A' : '#9AA0AA'))), 46);
+          R.nota('Cada barra é um jogo, na ordem de registro. Verde = acima da média dela ('
+               + String(f.media).replace('.', ',') + '), cinza = abaixo.');
+        } catch (e) { /* gráfico é acessório: a tabela acima já diz tudo */ }
+      }
+    }
+
+    // ── Treino ──
+    if (f.treino.chamadas || f.treino.rpeN) {
+      R.section('Treino', _RPT.green);
+      R.table({
+        body: [
+          ['Presença', _pctCom(f.treino.presencas, f.treino.chamadas, 'chamadas')],
+          ['Faltas', f.treino.chamadas ? f.treino.faltas : '— (sem registro)'],
+          ['PSE média', f.treino.rpeN
+            ? (Math.round((f.treino.rpeSoma / f.treino.rpeN) * 10) / 10 + ' (de ' + f.treino.rpeN + ' registro(s))')
+            : '— (sem registro)'],
+          ['Carga acumulada', f.treino.carga ? f.treino.carga + ' UA' : '— (sem registro)'],
+        ],
+        columnStyles: { 0: { fontStyle: 'bold' } },
+      });
+    }
+
+    // ── Lesões e metas ──
+    if (f.lesoes.length) {
+      R.section('Lesões', _RPT.amber);
+      R.table({
+        head: [['Data', 'Tipo / região', 'Situação']],
+        body: f.lesoes.slice(0, 12).map(l => [
+          l.data || '—',
+          [l.tipo, l.regiao].filter(Boolean).join(' · ') || '—',
+          [l.status, l.gravidade].filter(Boolean).join(' · ') || '—',
+        ]),
+      });
+    }
+    if (f.metas.length) {
+      R.section('Plano individual (PID)');
+      R.table({
+        head: [['Objetivo', 'Área', 'Situação', 'Progresso']],
+        body: f.metas.slice(0, 12).map(m => [
+          String(m.descricao || '—').slice(0, 60),
+          m.area || '—',
+          m.status || '—',
+          m.progresso != null ? m.progresso + '%' : '—',
+        ]),
+      });
+    }
+
+    if (f.lacunas.length) {
+      R.section('O que falta registrar', _RPT.amber);
+      R.bullets(f.lacunas);
+      R.nota('Isto não é defeito do relatório: é o que ainda não foi medido. '
+           + 'Cada item aqui é um número que a ficha poderia ter na próxima vez.');
+    }
+  });
+
   R.finish('gkhub_relatorio_geral_'+_rptDate()+'.pdf');
   logReport({ type: 'geral', title: 'Relatório Geral do Elenco' });
   toast('PDF gerado!','success');
@@ -9983,7 +10337,7 @@ function _pdfTrendChart(points, opts) {
   const S = _PDF_CHART_SCALE;
   const cv = document.createElement('canvas'); cv.width = W * S; cv.height = H * S;
   const c = cv.getContext('2d'); c.scale(S, S);
-  c.fillStyle = '#0F172A'; c.fillRect(0, 0, W, H);
+  c.fillStyle = _PDF_CV.papel; c.fillRect(0, 0, W, H);
 
   const vals = points.map(p => +p.value || 0);
   let min = o.min != null ? o.min : Math.min(...vals);
@@ -9997,9 +10351,9 @@ function _pdfTrendChart(points, opts) {
   // grade + eixo Y
   for (let i = 0; i <= 4; i++) {
     const v = min + rng * i / 4, gy = ty(v);
-    c.strokeStyle = 'rgba(255,255,255,.07)'; c.lineWidth = 0.8;
+    c.strokeStyle = _PDF_CV.grade; c.lineWidth = 0.8;
     c.beginPath(); c.moveTo(pad.l, gy); c.lineTo(W - pad.r, gy); c.stroke();
-    c.fillStyle = '#64748B'; c.font = '11px Arial'; c.textAlign = 'right'; c.textBaseline = 'middle';
+    c.fillStyle = _PDF_CV.fraco; c.font = '11px Arial'; c.textAlign = 'right'; c.textBaseline = 'middle';
     c.fillText(v.toFixed(o.decimals != null ? o.decimals : 1), pad.l - 5, gy);
   }
   // área
@@ -10017,12 +10371,12 @@ function _pdfTrendChart(points, opts) {
   points.forEach((p, i) => {
     const x = tx(i), y = ty(vals[i]);
     c.beginPath(); c.arc(x, y, i === maxI ? 4.5 : i === minI ? 4.5 : 3, 0, Math.PI * 2);
-    c.fillStyle = i === maxI ? '#34D399' : i === minI ? '#EF4444' : col; c.fill();
-    c.strokeStyle = '#0F172A'; c.lineWidth = 1.5; c.stroke();
-    c.fillStyle = '#64748B'; c.font = '10px Arial'; c.textAlign = 'center'; c.textBaseline = 'top';
+    c.fillStyle = i === maxI ? '#146E4A' : i === minI ? '#A82026' : col; c.fill();
+    c.strokeStyle = _PDF_CV.papel; c.lineWidth = 1.5; c.stroke();
+    c.fillStyle = _PDF_CV.fraco; c.font = '10px Arial'; c.textAlign = 'center'; c.textBaseline = 'top';
     c.fillText(String(p.label || '').slice(0, 9), Math.max(30, Math.min(W - 30, x)), H - 20);
     if (i === maxI || i === minI) {
-      c.fillStyle = i === maxI ? '#34D399' : '#EF4444'; c.font = 'bold 11px Arial'; c.textBaseline = 'bottom';
+      c.fillStyle = i === maxI ? '#146E4A' : '#A82026'; c.font = 'bold 11px Arial'; c.textBaseline = 'bottom';
       c.fillText(vals[i].toFixed(o.decimals != null ? o.decimals : 1), x, y - 7);
     }
   });
@@ -10037,7 +10391,7 @@ function _pdfPie(segments, centerLabel, centerSub) {
   const S = _PDF_CHART_SCALE;
   const cv = document.createElement('canvas'); cv.width = W * S; cv.height = H * S;
   const c = cv.getContext('2d'); c.scale(S, S);
-  c.fillStyle = '#0F172A'; c.fillRect(0, 0, W, H);
+  c.fillStyle = _PDF_CV.papel; c.fillRect(0, 0, W, H);
   const total = segs.reduce((a2, s) => a2 + (+s.value || 0), 0);
   if (total > 0) {
     let ang = -Math.PI / 2;
@@ -10045,24 +10399,24 @@ function _pdfPie(segments, centerLabel, centerSub) {
       const sw = ((+s.value || 0) / total) * Math.PI * 2;
       c.beginPath(); c.moveTo(cx, cy); c.arc(cx, cy, r, ang, ang + sw); c.closePath();
       c.fillStyle = s.color; c.fill();
-      c.strokeStyle = '#0F172A'; c.lineWidth = 1.5; c.stroke();
+      c.strokeStyle = _PDF_CV.papel; c.lineWidth = 1.5; c.stroke();
       ang += sw;
     });
   } else {
-    c.beginPath(); c.arc(cx, cy, r, 0, Math.PI * 2); c.fillStyle = '#1E293B'; c.fill();
+    c.beginPath(); c.arc(cx, cy, r, 0, Math.PI * 2); c.fillStyle = _PDF_CV.grade; c.fill();
   }
-  c.beginPath(); c.arc(cx, cy, r * 0.64, 0, Math.PI * 2); c.fillStyle = '#0F172A'; c.fill();
-  c.fillStyle = '#E2E8F0'; c.font = 'bold 19px Arial'; c.textAlign = 'center'; c.textBaseline = 'middle';
+  c.beginPath(); c.arc(cx, cy, r * 0.64, 0, Math.PI * 2); c.fillStyle = _PDF_CV.papel; c.fill();
+  c.fillStyle = _PDF_CV.tinta; c.font = 'bold 19px Arial'; c.textAlign = 'center'; c.textBaseline = 'middle';
   c.fillText(String(centerLabel == null ? total : centerLabel), cx, cy - 4);
-  if (centerSub) { c.fillStyle = '#64748B'; c.font = '7.5px Arial'; c.fillText(centerSub, cx, cy + 13); }
+  if (centerSub) { c.fillStyle = _PDF_CV.fraco; c.font = '7.5px Arial'; c.fillText(centerSub, cx, cy + 13); }
   // legenda
   const lx = 132;
   segs.slice(0, 4).forEach((s, i) => {
     const ly = 24 + i * 24;
     c.fillStyle = s.color; c.beginPath(); c.arc(lx, ly + 4, 5, 0, Math.PI * 2); c.fill();
-    c.fillStyle = '#94A3B8'; c.font = '10px Arial'; c.textAlign = 'left'; c.textBaseline = 'middle';
+    c.fillStyle = _PDF_CV.fraco; c.font = '10px Arial'; c.textAlign = 'left'; c.textBaseline = 'middle';
     c.fillText(String(s.label).slice(0, 14), lx + 11, ly + 1);
-    c.fillStyle = '#E2E8F0'; c.font = 'bold 12px Arial';
+    c.fillStyle = _PDF_CV.tinta; c.font = 'bold 12px Arial';
     c.fillText(String(s.value) + (total ? '  (' + Math.round(s.value / total * 100) + '%)' : ''), lx + 11, ly + 13);
   });
   return cv;
@@ -10074,7 +10428,7 @@ function _pdfLineChart(history) {
   const S=_PDF_CHART_SCALE;
   const cv=document.createElement('canvas'); cv.width=W*S; cv.height=H*S;
   const c=cv.getContext('2d'); c.scale(S,S);
-  c.fillStyle='#0F172A'; c.fillRect(0,0,W,H);
+  c.fillStyle=_PDF_CV.papel; c.fillRect(0,0,W,H);
   const notaVals=history.map(p=>p.nota);
   const minN=Math.max(0,Math.min(...notaVals)-0.5), maxN=Math.min(10,Math.max(...notaVals)+0.5);
   const rng=maxN-minN||1, maxSec=history[history.length-1].sec||1;
@@ -10082,33 +10436,33 @@ function _pdfLineChart(history) {
   // Grid
   for(let i=0;i<=4;i++){
     const n=minN+rng*i/4, gy=ty(n);
-    c.strokeStyle='rgba(255,255,255,.07)'; c.lineWidth=0.8;
+    c.strokeStyle=_PDF_CV.grade; c.lineWidth=0.8;
     c.beginPath();c.moveTo(pad.l,gy);c.lineTo(W-pad.r,gy);c.stroke();
-    c.fillStyle='#64748B';c.font='11px Arial';c.textAlign='right';
+    c.fillStyle=_PDF_CV.fraco;c.font='11px Arial';c.textAlign='right';
     c.fillText(n.toFixed(1),pad.l-4,gy+4);
   }
   for(let i=0;i<=6;i++){
     const sec=maxSec*i/6, lx=tx(sec);
-    c.strokeStyle='rgba(255,255,255,.04)';c.lineWidth=0.5;
+    c.strokeStyle='#EFF1F4';c.lineWidth=0.5;
     c.beginPath();c.moveTo(lx,pad.t);c.lineTo(lx,pad.t+cH);c.stroke();
     const m=Math.floor(sec/60),s=Math.floor(sec%60);
-    c.fillStyle='#64748B';c.font='10px Arial';c.textAlign='center';
+    c.fillStyle=_PDF_CV.fraco;c.font='10px Arial';c.textAlign='center';
     c.fillText(`${m}:${String(s).padStart(2,'0')}`,lx,H-3);
   }
   // Area fill
   const g=c.createLinearGradient(0,pad.t,0,pad.t+cH);
-  g.addColorStop(0,'rgba(59,130,246,.35)');g.addColorStop(1,'rgba(59,130,246,.02)');
+  g.addColorStop(0,'rgba(29,79,215,.22)');g.addColorStop(1,'rgba(29,79,215,.02)');
   c.beginPath();c.moveTo(tx(history[0].sec),ty(history[0].nota));
   history.forEach(p=>c.lineTo(tx(p.sec),ty(p.nota)));
   c.lineTo(tx(history[history.length-1].sec),pad.t+cH);c.lineTo(tx(history[0].sec),pad.t+cH);
   c.closePath();c.fillStyle=g;c.fill();
   // Line
   c.beginPath();history.forEach((p,i)=>i===0?c.moveTo(tx(p.sec),ty(p.nota)):c.lineTo(tx(p.sec),ty(p.nota)));
-  c.strokeStyle='#3B82F6';c.lineWidth=2.5;c.lineJoin='round';c.stroke();
+  c.strokeStyle='#1D4FD7';c.lineWidth=2.5;c.lineJoin='round';c.stroke();
   // Best / worst markers
   const maxP=history.reduce((a,b)=>b.nota>a.nota?b:a);
   const minP=history.reduce((a,b)=>b.nota<a.nota?b:a);
-  [[maxP,'#34D399',true],[minP,'#EF4444',false]].forEach(([p,col,isMax])=>{
+  [[maxP,'#146E4A',true],[minP,'#A82026',false]].forEach(([p,col,isMax])=>{
     c.beginPath();c.arc(tx(p.sec),ty(p.nota),5,0,Math.PI*2);c.fillStyle=col;c.fill();
     c.fillStyle=col;c.font='bold 11px Arial';c.textAlign='center';
     c.fillText(`${isMax?'▲':'▼'} ${p.nota.toFixed(1)}`,tx(p.sec),ty(p.nota)+(isMax?-9:17));
@@ -10116,26 +10470,37 @@ function _pdfLineChart(history) {
   return cv;
 }
 
+/* Gráficos do PDF em PAPEL, não em tela.
+   Eles nasceram com fundo #0F172A, do tempo em que o relatório inteiro
+   era escuro. Depois o documento virou papel branco com tinta quase
+   preta e os gráficos ficaram para trás: cada página saía com um
+   retângulo preto no meio, que além de feio gasta tinta e some no
+   fotocópia. Aqui eles passam a usar a mesma paleta do texto. */
+const _PDF_CV = { papel:'#FFFFFF', grade:'#E2E5EB', tinta:'#1A1A1C', fraco:'#6C7078' };
+
 function _pdfBarChart(labels,values,colors) {
   const W=260,H=130,pad={t:14,r:8,b:24,l:8};
   const cW=W-pad.l-pad.r,cH=H-pad.t-pad.b;
   const S=_PDF_CHART_SCALE;
   const cv=document.createElement('canvas'); cv.width=W*S; cv.height=H*S;
   const c=cv.getContext('2d'); c.scale(S,S);
-  c.fillStyle='#0F172A';c.fillRect(0,0,W,H);
+  c.fillStyle=_PDF_CV.papel;c.fillRect(0,0,W,H);
   const maxV=Math.max(...values,1);
   const bw=cW/values.length;
   for(let i=0;i<=3;i++){
     const gy=pad.t+cH-cH*i/3;
-    c.strokeStyle='rgba(255,255,255,0.06)';c.lineWidth=0.5;
+    c.strokeStyle=_PDF_CV.grade;c.lineWidth=0.5;
     c.beginPath();c.moveTo(pad.l,gy);c.lineTo(W-pad.r,gy);c.stroke();
   }
   values.forEach((v,i)=>{
     const bh=(v/maxV)*cH, bx=pad.l+i*bw+bw*.15, bW2=bw*.7, by=pad.t+cH-bh;
-    c.fillStyle=colors[i]||'#3B82F6';
+    c.fillStyle=colors[i]||'#1D4FD7';
     c.fillRect(bx,by,bW2,bh);
-    if(v>0){c.fillStyle='#E2E8F0';c.font='bold 10px Arial';c.textAlign='center';c.fillText(v,bx+bW2/2,by-3);}
-    c.fillStyle='#64748B';c.font='8px Arial';c.fillText(labels[i],bx+bW2/2,H-4);
+    // Decimal com vírgula: o documento é em português, e "8.3" num
+    // relatório que diz "8,3" na tabela ao lado parece outro número.
+    if(v>0){c.fillStyle=_PDF_CV.tinta;c.font='bold 10px Arial';c.textAlign='center';
+            c.fillText(String(v).replace('.', ','),bx+bW2/2,by-3);}
+    c.fillStyle=_PDF_CV.fraco;c.font='8px Arial';c.textAlign='center';c.fillText(labels[i],bx+bW2/2,H-4);
   });
   return cv;
 }
@@ -10146,10 +10511,13 @@ function _pdfDonut(distC,distE,taxaDist) {
   const S=_PDF_CHART_SCALE;
   const cv=document.createElement('canvas'); cv.width=W*S; cv.height=H*S;
   const c=cv.getContext('2d'); c.scale(S,S);
-  c.fillStyle='#0F172A';c.fillRect(0,0,W,H);
+  c.fillStyle=_PDF_CV.papel;c.fillRect(0,0,W,H);
   const total=distC+distE;
+  // Verde e vermelho de impressão (os mesmos de _RPT): no papel, o
+  // #34D399 de tela some e o #EF4444 esmaece.
+  const VERDE='#146E4A', VERM='#A82026';
   if(total>0){
-    const slices=[[distC,'#34D399'],[distE,'#EF4444']];
+    const slices=[[distC,VERDE],[distE,VERM]];
     let ang=-Math.PI/2;
     slices.forEach(function(sl){
       const sw=(sl[0]/total)*Math.PI*2;
@@ -10157,18 +10525,19 @@ function _pdfDonut(distC,distE,taxaDist) {
       c.fillStyle=sl[1];c.fill();ang+=sw;
     });
   } else {
-    c.beginPath();c.arc(cx,cy,r,0,Math.PI*2);c.fillStyle='#1E293B';c.fill();
+    c.beginPath();c.arc(cx,cy,r,0,Math.PI*2);c.fillStyle=_PDF_CV.grade;c.fill();
   }
-  c.beginPath();c.arc(cx,cy,r*.56,0,Math.PI*2);c.fillStyle='#0F172A';c.fill();
-  c.fillStyle='#E2E8F0';c.font='bold 18px Arial';c.textAlign='center';c.textBaseline='middle';
+  c.beginPath();c.arc(cx,cy,r*.56,0,Math.PI*2);c.fillStyle=_PDF_CV.papel;c.fill();
+  c.fillStyle=_PDF_CV.tinta;c.font='bold 18px Arial';c.textAlign='center';c.textBaseline='middle';
   c.fillText(taxaDist!==null?(taxaDist*100).toFixed(0)+'%':'—',cx,cy-5);
-  c.fillStyle='#64748B';c.font='10px Arial';c.fillText('precisão',cx,cy+13);
-  // Legend on right portion of canvas
-  [['Certas',distC,'#34D399'],['Erradas',distE,'#EF4444']].forEach(([l,v,col],i)=>{
+  c.fillStyle=_PDF_CV.fraco;c.font='10px Arial';c.fillText('precisão',cx,cy+13);
+  // Legenda à direita. O número ao lado do rótulo é o denominador da
+  // porcentagem no meio da rosca — sem ele, "90%" não se lê.
+  [['Certas',distC,VERDE],['Erradas',distE,VERM]].forEach(([l,v,col],i)=>{
     const ly=28+i*38;
     c.fillStyle=col;c.beginPath();c.arc(162,ly+5,6,0,Math.PI*2);c.fill();
-    c.fillStyle='#94A3B8';c.font='11px Arial';c.textAlign='left';c.fillText(l,174,ly+9);
-    c.fillStyle='#E2E8F0';c.font='bold 20px Arial';c.fillText(String(v),174,ly+30);
+    c.fillStyle=_PDF_CV.fraco;c.font='11px Arial';c.textAlign='left';c.fillText(l,174,ly+9);
+    c.fillStyle=_PDF_CV.tinta;c.font='bold 20px Arial';c.fillText(String(v),174,ly+30);
   });
   return cv;
 }
@@ -10178,30 +10547,38 @@ function _pdfHeatmap(data,totalDef,totalGol) {
   const S=_PDF_CHART_SCALE;
   const cv=document.createElement('canvas'); cv.width=W*S; cv.height=H*S;
   const c=cv.getContext('2d'); c.scale(S,S);
-  c.fillStyle='#0A0E1A';c.fillRect(0,0,W,H);
-  // Field bg
-  c.fillStyle='#111827';c.fillRect(ox,oy,fw,fh);
+  c.fillStyle=_PDF_CV.papel;c.fillRect(0,0,W,H);
+  // Fundo do campo
+  c.fillStyle='#F7F8FA';c.fillRect(ox,oy,fw,fh);
   const cw=fw/3,ch=fh/3;
   const flat=data.flat(),maxV=Math.max(...flat,1);
   data.forEach((row,ri)=>row.forEach((v,ci)=>{
     const bx=ox+ci*cw,by=oy+ri*ch,int2=v/maxV;
-    c.fillStyle=`rgba(${Math.round(int2*220)},${30},${Math.round((1-int2)*220)},${.15+int2*.65})`;
+    // No papel a escala vai do claro ao vermelho escuro: em fundo branco
+    // o azul-para-vermelho de tela não se lê como intensidade.
+    c.fillStyle=`rgba(168,32,38,${.06+int2*.72})`;
     c.fillRect(bx+1,by+1,cw-2,ch-2);
-    if(v>0){c.fillStyle='#F1F5F9';c.font=`bold ${v>9?14:18}px Arial`;c.textAlign='center';c.textBaseline='middle';c.fillText(v,bx+cw/2,by+ch/2);}
+    if(v>0){
+      // Tinta clara sobre célula forte, escura sobre célula fraca.
+      c.fillStyle = int2 > 0.55 ? '#FFFFFF' : _PDF_CV.tinta;
+      c.font=`bold ${v>9?14:18}px Arial`;c.textAlign='center';c.textBaseline='middle';
+      c.fillText(v,bx+cw/2,by+ch/2);
+    }
   }));
-  // Grid
-  c.strokeStyle='rgba(255,255,255,.12)';c.lineWidth=0.8;
+  // Grade
+  c.strokeStyle=_PDF_CV.grade;c.lineWidth=0.8;
   for(let i=1;i<3;i++){
     c.beginPath();c.moveTo(ox+i*cw,oy);c.lineTo(ox+i*cw,oy+fh);c.stroke();
     c.beginPath();c.moveTo(ox,oy+i*ch);c.lineTo(ox+fw,oy+i*ch);c.stroke();
   }
-  c.strokeStyle='#2D3748';c.lineWidth=1.5;c.strokeRect(ox,oy,fw,fh);
-  c.fillStyle='#64748B';c.font='9px Arial';c.textBaseline='top';
+  c.strokeStyle='#C9CDD4';c.lineWidth=1.5;c.strokeRect(ox,oy,fw,fh);
+  c.fillStyle=_PDF_CV.fraco;c.font='9px Arial';c.textBaseline='top';
   c.textAlign='left';c.fillText('Esq.',ox,4);c.textAlign='right';c.fillText('Dir.',ox+fw,4);
-  // Right legend
+  // Legenda à direita
   const lx=ox+fw+8;
-  c.fillStyle='#64748B';c.font='bold 8px Arial';c.textAlign='left';c.fillText('RESUMO',lx,oy+2);
-  [[`Def: ${totalDef}`,'#3B82F6'],[`Gols: ${totalGol}`,'#EF4444'],[`Taxa: ${totalDef+totalGol>0?(totalDef/(totalDef+totalGol)*100).toFixed(0)+'%':'—'}`,'#34D399']].forEach(([t,col],i)=>{
+  c.fillStyle=_PDF_CV.fraco;c.font='bold 8px Arial';c.textAlign='left';c.fillText('RESUMO',lx,oy+2);
+  [[`Def: ${totalDef}`,'#1D4FD7'],[`Gols: ${totalGol}`,'#A82026'],
+   [`Taxa: ${totalDef+totalGol>0?(totalDef/(totalDef+totalGol)*100).toFixed(0)+'% ('+totalDef+'/'+(totalDef+totalGol)+')':'—'}`,'#146E4A']].forEach(([t,col],i)=>{
     c.fillStyle=col;c.font='9px Arial';c.fillText(t,lx,oy+16+i*14);
   });
   return cv;
@@ -15481,7 +15858,7 @@ if ('serviceWorker' in navigator) {
 }
 
 // Versão do app (bate com o cache do Service Worker). Atualize junto com sw.js.
-const APP_VERSION = 'v198';
+const APP_VERSION = 'v199';
 try {
   const _vEl = document.getElementById('app-version');
   if (_vEl) _vEl.textContent = APP_VERSION;

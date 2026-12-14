@@ -204,14 +204,28 @@
     </button>
   </div>
   <nav class="sidebar-nav">
-    <div class="nav-section-label">Principal</div>
-    <div class="nav-item active" data-page="dashboard" data-tooltip="Dashboard" onclick="navigate('dashboard')">
+    <!-- "Principal" virou grupo que abre e fecha, igual a "Sistema": são
+         as duas visões de leitura do app (painel do dia e visão de
+         diretoria) e ficam juntas sob um mesmo título. Nasce ABERTO, ao
+         contrário de Sistema — é por onde se entra todo dia. Botão de
+         verdade (não div com onclick) para abrir pelo teclado e anunciar
+         o estado a quem usa leitor de tela. -->
+    <button class="nav-item nav-grupo" id="nav-principal-btn" type="button"
+            aria-expanded="true" aria-controls="nav-principal"
+            data-tooltip="Principal" onclick="toggleNavGrupo('principal')">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>
-      <span class="nav-item-label">Dashboard</span>
-    </div>
-    <div class="nav-item" data-page="executivo" data-tooltip="Executivo" onclick="navigate('executivo')">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 3v18h18"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/></svg>
-      <span class="nav-item-label">Executivo</span>
+      <span class="nav-item-label">Principal</span>
+      <svg id="nav-principal-seta" class="nav-grupo-seta" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" width="14" height="14"><polyline points="9 18 15 12 9 6"/></svg>
+    </button>
+    <div id="nav-principal" class="nav-grupo-itens">
+      <div class="nav-item active" data-page="dashboard" data-tooltip="Dashboard" onclick="navigate('dashboard')">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>
+        <span class="nav-item-label">Dashboard</span>
+      </div>
+      <div class="nav-item" data-page="executivo" data-tooltip="Executivo" onclick="navigate('executivo')">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 3v18h18"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/></svg>
+        <span class="nav-item-label">Executivo</span>
+      </div>
     </div>
     <div class="nav-section-label">Gestão</div>
     <div class="nav-item" data-page="goleiras" data-tooltip="Goleiros(as)" onclick="navigate('goleiras')">
@@ -281,7 +295,7 @@
          pelo teclado e anunciar o estado a quem usa leitor de tela. -->
     <button class="nav-item nav-grupo" id="nav-sistema-btn" type="button"
             aria-expanded="false" aria-controls="nav-sistema"
-            data-tooltip="Sistema" onclick="toggleNavSistema()">
+            data-tooltip="Sistema" onclick="toggleNavGrupo('sistema')">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.6 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.6a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9c.14.63.68 1.1 1.33 1.1H21a2 2 0 0 1 0 4h-.09c-.65 0-1.19.47-1.33 1.1z"/></svg>
       <span class="nav-item-label">Sistema</span>
       <svg id="nav-sistema-seta" class="nav-grupo-seta" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" width="14" height="14"><polyline points="9 18 15 12 9 6"/></svg>

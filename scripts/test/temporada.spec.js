@@ -57,12 +57,61 @@ module.exports = async function () {
     ok('…mas continua no menu, fora do grupo',
        lesoesFora.existe && !lesoesFora.dentroDoGrupo, JSON.stringify(lesoesFora));
 
+    // ── "Principal" também virou grupo ───────────────────────────────
+    // Mesmo mecanismo do Sistema, mas ABERTO de início: é por onde se
+    // entra todo dia, e nascer fechado esconderia o Dashboard.
+    const principal = await page.evaluate(() => {
+      const bt = document.getElementById('nav-principal-btn');
+      const cx = document.getElementById('nav-principal');
+      return {
+        temBotao: !!bt, ehBotao: bt && bt.tagName === 'BUTTON',
+        abertoDeInicio: !!cx && !cx.hidden,
+        anuncia: bt && bt.getAttribute('aria-expanded'),
+        controla: bt && bt.getAttribute('aria-controls'),
+        dentro: cx ? [...cx.querySelectorAll('[data-page]')].map(e => e.dataset.page) : [],
+      };
+    });
+    ok('"Principal" virou um grupo que abre e fecha',
+       principal.temBotao && principal.ehBotao, JSON.stringify(principal));
+    ok('…com Dashboard e Executivo dentro',
+       principal.dentro.includes('dashboard') && principal.dentro.includes('executivo'),
+       JSON.stringify(principal.dentro));
+    ok('…aberto por padrão, ao contrário de Sistema',
+       principal.abertoDeInicio && principal.anuncia === 'true', JSON.stringify(principal));
+    ok('…e anuncia o que controla',
+       principal.controla === 'nav-principal', JSON.stringify(principal));
+
+    const ciclaPrincipal = await page.evaluate(() => {
+      const cx = document.getElementById('nav-principal');
+      const bt = document.getElementById('nav-principal-btn');
+      toggleNavGrupo('principal');
+      const fechado = { oculto: cx.hidden, anuncia: bt.getAttribute('aria-expanded') };
+      toggleNavGrupo('principal');
+      return { fechado, reaberto: { oculto: cx.hidden, anuncia: bt.getAttribute('aria-expanded') } };
+    });
+    ok('clicar em "Principal" fecha e clicar de novo reabre',
+       ciclaPrincipal.fechado.oculto && ciclaPrincipal.fechado.anuncia === 'false' &&
+       !ciclaPrincipal.reaberto.oculto && ciclaPrincipal.reaberto.anuncia === 'true',
+       JSON.stringify(ciclaPrincipal));
+
+    // Fechar "Principal" e ir para o Executivo: o grupo tem de se abrir
+    // sozinho, senão o menu não marca onde a pessoa está.
+    await page.evaluate(() => toggleNavGrupo('principal'));
+    await navegar(page, 'executivo', 350);
+    const ctxPrincipal = await page.evaluate(() => ({
+      oculto: document.getElementById('nav-principal').hidden,
+      marcado: !!document.querySelector('#nav-principal [data-page="executivo"].active'),
+    }));
+    ok('abrir o Executivo com o grupo fechado reabre o grupo e marca a página',
+       !ctxPrincipal.oculto && ctxPrincipal.marcado, JSON.stringify(ctxPrincipal));
+    await page.evaluate(() => { try { localStorage.removeItem('gkhub_nav_principal'); } catch (e) {} });
+
     const abre = await page.evaluate(() => {
-      toggleNavSistema();
+      toggleNavGrupo('sistema');
       const cx = document.getElementById('nav-sistema');
       const bt = document.getElementById('nav-sistema-btn');
       const aberto = { oculto: cx.hidden, anuncia: bt.getAttribute('aria-expanded') };
-      toggleNavSistema();
+      toggleNavGrupo('sistema');
       return { aberto, fechado: { oculto: cx.hidden, anuncia: bt.getAttribute('aria-expanded') } };
     });
     ok('clicar abre e fechar volta a esconder',
