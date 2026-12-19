@@ -84,7 +84,6 @@
       }
     },
 
-    "_comentario_atletas": "Área da atleta. O retrato da ficha de UMA goleira vive aqui, fora do espaço do clube, sob um código de 160 bits gerado pelo app. Leitura SEM login é intencional: a atleta não tem conta — o código é a chave, como um link secreto. Escrita só de quem está logado, só com código longo, e só o dono do nó pode sobrescrever ou apagar o que publicou.",
     "atletas": {
       "$codigo": {
         ".read": true,

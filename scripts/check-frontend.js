@@ -72,5 +72,42 @@ if (!fs.existsSync(privPath)) {
   if (!priv.includes('assessoriaphstudios@gmail.com')) fail('privacidade.html sem o canal de atendimento');
 }
 
+/* 7) As regras do Firebase precisam ser aceitas pelo console, e JSON
+      valido nao basta. Tudo que NAO comeca com ponto e um caminho, e o
+      valor de um caminho tem de ser um objeto. Um comentario escrito
+      como "chave": "texto" passa no JSON.parse e e recusado na hora de
+      publicar — foi exatamente o que aconteceu, com o tecnico parado na
+      frente do console lendo "erro na linha 87". */
+const rulesPath = path.join(__dirname, '..', 'database.rules.json');
+if (!fs.existsSync(rulesPath)) {
+  fail('database.rules.json ausente');
+} else {
+  let regras = null;
+  try { regras = JSON.parse(fs.readFileSync(rulesPath, 'utf8')); }
+  catch (e) { fail('database.rules.json nao e JSON valido: ' + e.message); }
+  if (regras) {
+    const DIRETIVAS = ['.read', '.write', '.validate', '.indexOn'];
+    const ruins = [];
+    (function varrer(no, caminho) {
+      if (!no || typeof no !== 'object' || Array.isArray(no)) return;
+      Object.keys(no).forEach((k) => {
+        const onde = caminho ? caminho + '/' + k : k;
+        if (k.startsWith('.')) {
+          if (!DIRETIVAS.includes(k)) ruins.push(onde + ' (diretiva desconhecida)');
+          return;
+        }
+        if (typeof no[k] !== 'object' || no[k] === null || Array.isArray(no[k])) {
+          ruins.push(onde + ' (caminho com valor que nao e objeto)');
+          return;
+        }
+        varrer(no[k], onde);
+      });
+    })(regras.rules, '');
+    if (!regras.rules) fail('database.rules.json sem o bloco "rules"');
+    else if (ruins.length) fail('regras invalidas para o Firebase: ' + ruins.join(', '));
+    else ok('database.rules.json tem forma que o Firebase aceita');
+  }
+}
+
 console.log(failures ? `\nFRONTEND CHECK FAILED (${failures} issue(s))` : '\nFrontend check passed.');
 process.exit(failures ? 1 : 0);
