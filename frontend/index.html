@@ -151,6 +151,28 @@
     </div>
 
     <div class="auth-divider"><span></span></div>
+
+    <!-- Entrada da atleta. Separada do login do clube de propósito: ela
+         não tem conta, não tem código de clube e não deve nem tentar os
+         campos acima. Um código, e o app dela vira outra coisa. -->
+    <div id="auth-atleta-section" style="text-align:left;">
+      <button type="button" class="btn btn-secondary btn-sm" style="width:100%;"
+              id="atleta-abrir-btn" onclick="mostrarAcessoAtleta()">Sou atleta — tenho um código</button>
+      <div id="atleta-form" style="display:none;margin-top:10px;">
+        <label class="form-label" for="atleta-codigo">Código que o seu treinador enviou</label>
+        <input class="form-input" id="atleta-codigo" placeholder="XXXX-XXXX-XXXX-XXXX-XXXX"
+               spellcheck="false" autocapitalize="characters" autocorrect="off"
+               style="text-transform:uppercase;letter-spacing:.04em;">
+        <div id="atleta-err" role="alert" style="display:none;color:var(--error);font-size:12px;margin-top:6px;"></div>
+        <button type="button" class="btn btn-primary" style="width:100%;margin-top:8px;"
+                id="atleta-entrar-btn" onclick="submeterCodigoAtleta()">Ver os meus números</button>
+        <div style="font-size:11px;color:var(--muted);margin-top:8px;line-height:1.5;">
+          Você vai ver só os seus dados. Não precisa de conta nem de senha.
+        </div>
+      </div>
+    </div>
+
+    <div class="auth-divider"><span></span></div>
     <div class="auth-register-link">
       Novo clube? <a onclick="openRegister()">Cadastrar agora — 30 dias grátis</a>
     </div>

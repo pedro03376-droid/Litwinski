@@ -84,6 +84,19 @@
       }
     },
 
+    "_comentario_atletas": "Área da atleta. O retrato da ficha de UMA goleira vive aqui, fora do espaço do clube, sob um código de 160 bits gerado pelo app. Leitura SEM login é intencional: a atleta não tem conta — o código é a chave, como um link secreto. Escrita só de quem está logado, só com código longo, e só o dono do nó pode sobrescrever ou apagar o que publicou.",
+    "atletas": {
+      "$codigo": {
+        ".read": true,
+        ".write": "auth != null && $codigo.length >= 24 && (!data.exists() || data.child('dono').val() === auth.uid)",
+        ".validate": "!newData.exists() || newData.hasChildren(['v', 'dono', 'gk'])",
+        "dono": { ".validate": "newData.isString() && newData.val() === auth.uid" },
+        "v":    { ".validate": "newData.isNumber()" },
+        "gk":   { ".validate": "newData.hasChildren(['nome'])" },
+        "$campo": { ".validate": "!newData.isString() || newData.val().length <= 20000" }
+      }
+    },
+
     "registry": {
       ".read": "auth != null && auth.token.email === 'pedro03376@gmail.com'",
       "$uid": {

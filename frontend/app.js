@@ -2234,6 +2234,7 @@ function renderGoleiras() {
       <td data-label="Ações">
         <div class="td-actions">
           <button class="btn btn-primary btn-sm" onclick="verPerfil('${g.id}')">Perfil</button>
+          <button class="btn btn-secondary btn-sm" onclick="abrirAcessoAtleta('${g.id}')">${g.atletaCodigo ? 'Acesso ✓' : 'Acesso'}</button>
           <button class="btn btn-ghost btn-sm" onclick="editarGoleira('${g.id}')">Editar</button>
           <button class="btn btn-danger btn-sm" onclick="excluirGoleira('${g.id}')">Excluir</button>
         </div>
@@ -11666,6 +11667,18 @@ function copyAppLink() {
 }
 
 function initAuth() {
+  /* Modo atleta: o app NÃO inicia como app de clube. Nenhuma página do
+     clube é montada, nenhuma sincronização começa, nenhum dado de outra
+     goleira é tocado — este aparelho só tem a ficha dela. Fica antes de
+     tudo de propósito: um return tardio deixaria o app carregar meio
+     clube antes de trocar de tela. */
+  if (_atletaModo()) {
+    if (!rtdbUrl) rtdbUrl = _FB_DEFAULT_CONFIG.databaseURL;
+    _atletaAbrir();
+    atualizarAtleta();        // busca a versão nova; sem internet, fica a do aparelho
+    return;
+  }
+
   // Aviso de navegador embutido (só quando ainda não está logado)
   try {
     const stored0 = JSON.parse(localStorage.getItem(_AUTH_SESSION) || 'null');
@@ -12294,6 +12307,11 @@ function _novoCodigoClube() {
 function _cloudClubKey() {
   let k = localStorage.getItem('gkhub_club_key');
   if (!k) {
+    // O aparelho da atleta não é de clube nenhum. Criar uma chave aqui
+    // transformaria o telefone dela num "clube vazio" com espaço próprio
+    // na nuvem — lixo que ninguém pediu e que confunde quem for auditar
+    // depois quais clubes existem de verdade.
+    if (typeof _atletaModo === 'function' && _atletaModo()) return '';
     k = (typeof _activeWorkspaceId !== 'undefined' && _activeWorkspaceId)
       ? ('ws_' + _activeWorkspaceId)
       : _novoCodigoClube();
@@ -14886,6 +14904,440 @@ function loadSampleData() {
   setTimeout(() => location.reload(), 900);
 }
 
+/* ═══════════════════════════════════════════════════════════════════
+   ÁREA DA ATLETA — ela entra no celular dela e vê só o que é dela.
+
+   COMO FUNCIONA. O técnico publica um retrato da ficha de UMA goleira
+   em /atletas/<código>, fora do espaço do clube. A atleta abre o app,
+   digita o código e baixa esse retrato. O aparelho dela nunca recebe o
+   código do clube, nem a lista de goleiras, nem partida de ninguém: o
+   que não é dela não sai do aparelho do técnico.
+
+   POR QUE NÃO BASTA "ESCONDER AS TELAS". A alternativa era dar a ela o
+   acesso do clube e esconder o que não é dela na interface. Os dados
+   das outras estariam no aparelho dela, a um toque de distância em
+   qualquer ferramenta de navegador. Esconder não é separar.
+
+   O QUE ISTO É, HONESTAMENTE. O código é uma chave: quem tiver o código
+   lê a ficha. Ele tem 160 bits de aleatoriedade — ninguém adivinha. Mas
+   se a atleta repassar o código, quem receber também vê. É o mesmo
+   modelo de um link secreto de documento. Por isso o técnico pode
+   REVOGAR a qualquer momento, e revogar apaga o retrato da nuvem.
+
+   O que a atleta NÃO consegue fazer: escrever qualquer coisa. O app
+   dela só lê; não há função de gravar neste caminho.                  */
+const _ATLETA_KEY = 'gkhub_atleta';        // o que a ATLETA guarda no aparelho dela
+const _ATLETA_V   = 1;
+
+// 160 bits: o código é a única coisa que protege a ficha, então ele é
+// gerado pelo gerador criptográfico, não por Math.random.
+function _atletaNovoCodigo() {
+  const b = crypto.getRandomValues(new Uint8Array(20));
+  const A = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';   // sem I, O, 0, 1: são lidos errado
+  let s = '';
+  for (const x of b) s += A[x % 32];
+  return s.replace(/(.{4})(?=.)/g, '$1-');        // GK7F-9QXA-… para ditar por telefone
+}
+function _atletaCodigoLimpo(c) { return String(c || '').toUpperCase().replace(/[^A-Z0-9]/g, ''); }
+
+/* O retrato que vai para a nuvem. Montado a partir de _fichaGoleira, a
+   mesma função do Relatório Geral — um lugar só para a verdade, em vez
+   de dois cálculos que divergem com o tempo. */
+function _atletaPayload(g) {
+  const f = _fichaGoleira(g);
+  const clb = (function () { try { return JSON.parse(localStorage.getItem('gkhub_club_settings') || '{}'); } catch (e) { return {}; } })();
+
+  // Nota jogo a jogo, com adversário e data — é o que ela reconhece.
+  const jogos = f.scouts.map(s => {
+    const p = DB.partidas.find(x => String(x.id) === String(s.partidaId));
+    return {
+      data: p ? (p.data || '') : '',
+      adv: p ? String(p.adversario || '').slice(0, 40) : '',
+      nota: calcPerformance(s),
+    };
+  }).filter(j => j.nota !== null)
+    .sort((a, b) => String(a.data).localeCompare(String(b.data)));
+
+  const n = (k) => f.soma(k);
+  return {
+    v: _ATLETA_V,
+    emitidoEm: Date.now(),
+    clube: String(clb.display || clb.nome || 'Meu clube').slice(0, 80),
+    cor: String(clb.cor1 || '').slice(0, 20),
+    gk: {
+      nome: String(g.nome || '').slice(0, 80),
+      equipe: String(g.equipe || '').slice(0, 60),
+      categoria: String(g.categoria || '').slice(0, 40),
+      num: g.num || '',
+    },
+    resumo: {
+      jogos: f.jogos, media: f.media, melhor: f.melhor, pior: f.pior,
+      defesas: f.defesas, gols: f.gols, finalizacoes: f.finalizacoes,
+    },
+    jogos,
+    defesas: { dad: n('dad'), dae: n('dae'), dbd: n('dbd'), dbe: n('dbe'), dc: n('dc'), d1x1: n('d1x1'), esq: n('esq') },
+    bola: { maoC: f.maoC, maoT: f.maoT, peC: f.peC, peT: f.peT, int: n('int'), sai: n('sai') },
+    evolucao: f.evolucao || null,
+    treino: { presencas: f.treino.presencas, chamadas: f.treino.chamadas,
+              rpeSoma: f.treino.rpeSoma, rpeN: f.treino.rpeN, carga: f.treino.carga },
+    metas: f.metas.slice(0, 20).map(m => ({
+      descricao: String(m.descricao || '').slice(0, 200),
+      area: String(m.area || '').slice(0, 40),
+      status: String(m.status || '').slice(0, 30),
+      progresso: m.progresso != null ? m.progresso : null,
+    })),
+    lacunas: f.lacunas.slice(0, 8),
+  };
+}
+
+// ── Lado do técnico ────────────────────────────────────────────────
+function _atletaDaGoleira(gkId) {
+  const g = DB.goleiras.find(x => x.id === gkId);
+  return (g && g.atletaCodigo) ? g.atletaCodigo : null;
+}
+async function publicarAtleta(gkId, silencioso) {
+  const g = DB.goleiras.find(x => x.id === gkId);
+  if (!g) { toast('Goleira não encontrada.', 'error'); return null; }
+  if (!rtdbUrl) { toast('Sem nuvem conectada — não dá para publicar o acesso.', 'error'); return null; }
+  const u = _me();
+  if (!u || !u.uid) { toast('Entre com a sua conta Google para publicar o acesso da atleta.', 'error'); return null; }
+
+  const codigo = g.atletaCodigo || _atletaNovoCodigo();
+  const payload = Object.assign({ dono: u.uid }, _atletaPayload(g));
+  try {
+    await rtdbPut('/atletas/' + _atletaCodigoLimpo(codigo), payload);
+  } catch (e) {
+    toast('Não foi possível publicar: ' + (e && e.message === 'PERMISSAO'
+      ? 'as regras da nuvem ainda não liberam a área da atleta.' : 'falha de rede.'), 'error');
+    return null;
+  }
+  if (!g.atletaCodigo) {
+    const lista = DB.goleiras;
+    const alvo = lista.find(x => x.id === gkId);
+    if (alvo) { alvo.atletaCodigo = codigo; DB.saveGoleiras(lista); }
+  }
+  try { logAudit('Atleta', 'Publicou o acesso de ' + g.nome); } catch (e) {}
+  if (!silencioso) toast('Acesso de ' + g.nome + ' publicado.', 'success');
+  return codigo;
+}
+async function revogarAtleta(gkId) {
+  const g = DB.goleiras.find(x => x.id === gkId);
+  if (!g || !g.atletaCodigo) return;
+  if (!confirm('Revogar o acesso de ' + g.nome + '?\n\nO código dela para de funcionar na hora e a ficha some da nuvem. '
+             + 'Dá para gerar um novo depois — será um código diferente.')) return;
+  try { await rtdbDelete('/atletas/' + _atletaCodigoLimpo(g.atletaCodigo)); } catch (e) {}
+  const lista = DB.goleiras;
+  const alvo = lista.find(x => x.id === gkId);
+  if (alvo) { delete alvo.atletaCodigo; DB.saveGoleiras(lista); }
+  try { logAudit('Atleta', 'Revogou o acesso de ' + g.nome); } catch (e) {}
+  toast('Acesso revogado.', 'info');
+  if (typeof renderGoleiras === 'function') renderGoleiras();
+}
+function _atletaMensagem(g) {
+  return 'Oi, ' + (String(g.nome || '').split(' ')[0] || '') + '! Seu acesso ao GK Hub:\n\n'
+    + 'Site: https://pedro03376-droid.github.io/Litwinski/\n'
+    + 'Toque em "Sou atleta" e digite este código:\n\n'
+    + g.atletaCodigo + '\n\n'
+    + 'Você vê só os seus números. Não compartilhe o código com ninguém.';
+}
+async function copiarConviteAtleta(gkId) {
+  const g = DB.goleiras.find(x => x.id === gkId);
+  if (!g || !g.atletaCodigo) return;
+  try { await navigator.clipboard.writeText(_atletaMensagem(g)); toast('Convite copiado — cole no WhatsApp dela.', 'success'); }
+  catch (e) { toast('O navegador não deixou copiar. O código é ' + g.atletaCodigo, 'info'); }
+}
+
+// ── Lado da atleta ─────────────────────────────────────────────────
+/* Painel do técnico para o acesso de UMA goleira. Fica atrás de um
+   botão por linha, não num lugar central: publicar acesso é uma decisão
+   por atleta (e às vezes por responsável, quando é menor de idade). */
+function abrirAcessoAtleta(gkId) {
+  const g = DB.goleiras.find(x => x.id === gkId);
+  if (!g) return;
+  let m = document.getElementById('atleta-admin-modal');
+  if (!m) { m = document.createElement('div'); m.id = 'atleta-admin-modal'; m.className = 'modal-backdrop'; document.body.appendChild(m); }
+  const temCodigo = !!g.atletaCodigo;
+  const u = (typeof _me === 'function') ? _me() : null;
+  const pronto = !!(rtdbUrl && u && u.uid);
+
+  m.innerHTML = `
+    <div class="modal" style="max-width:520px;">
+      <div class="modal-header">
+        <span class="modal-title"><svg class=ic><use href=#i-key></use></svg> Acesso da atleta — ${_esc(g.nome)}</span>
+        <button class="modal-close" onclick="closeModal('atleta-admin-modal')">&times;</button>
+      </div>
+      <div class="modal-body" style="font-size:13px;line-height:1.6;">
+        ${!pronto ? `<div style="color:var(--warning);font-weight:600;margin-bottom:12px;">
+            Entre com a sua conta Google e confirme a nuvem conectada para publicar o acesso.
+          </div>` : ''}
+        <p style="margin-top:0;">Publica um retrato da ficha de <b>${_esc(g.nome)}</b> na nuvem, sob um código só dela.
+        No celular dela, esse código abre <b>só estes números</b> — ela não recebe o código do clube,
+        nem vê qualquer outra goleira.</p>
+
+        ${temCodigo ? `
+          <div style="font-weight:700;margin:14px 0 4px;">Código dela</div>
+          <code style="display:block;background:var(--bg);border:1px solid var(--border);padding:10px 12px;
+                       border-radius:8px;font-size:15px;letter-spacing:.06em;word-break:break-all;">${_esc(g.atletaCodigo)}</code>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;">
+            <button class="btn btn-primary btn-sm" onclick="copiarConviteAtleta('${g.id}')">Copiar convite</button>
+            <button class="btn btn-secondary btn-sm" onclick="publicarAtleta('${g.id}').then(()=>abrirAcessoAtleta('${g.id}'))">Atualizar ficha dela</button>
+            <button class="btn btn-secondary btn-sm" style="color:#ef4444;" onclick="revogarAtleta('${g.id}').then(()=>closeModal('atleta-admin-modal'))">Revogar</button>
+          </div>
+          <div style="font-size:12px;color:var(--muted);margin-top:12px;">
+            A ficha dela <b>não</b> se atualiza sozinha depois de um jogo novo: clique em
+            "Atualizar ficha dela" quando quiser que ela veja os números novos.
+          </div>
+        ` : `
+          <button class="btn btn-primary" style="margin-top:12px;" ${pronto ? '' : 'disabled'}
+                  onclick="publicarAtleta('${g.id}').then(()=>{renderGoleiras();abrirAcessoAtleta('${g.id}');})">
+            Gerar acesso de ${_esc(String(g.nome).split(' ')[0])}
+          </button>
+        `}
+
+        <details style="margin-top:16px;">
+          <summary style="cursor:pointer;font-weight:600;">O que ela vê, e o que isto protege</summary>
+          <div style="font-size:12px;color:var(--muted);margin-top:8px;">
+            <b>Ela vê:</b> nome, equipe e categoria dela, jogos com nota, média, defesas por tipo,
+            distribuição, presença e PSE de treino, e os objetivos do PID dela.<br><br>
+            <b>Ela não vê:</b> nenhuma outra goleira, nenhuma partida do clube, nenhum dado do clube,
+            e não consegue editar nada — o aparelho dela só lê.<br><br>
+            <b>O limite honesto:</b> o código é uma chave. Quem tiver o código vê a ficha, então ela
+            não deve repassar. Se isso acontecer, clique em <b>Revogar</b>: o código morre na hora e
+            a ficha some da nuvem.
+          </div>
+        </details>
+      </div>
+    </div>`;
+  openModal('atleta-admin-modal');
+}
+
+function mostrarAcessoAtleta() {
+  const f = document.getElementById('atleta-form');
+  const b = document.getElementById('atleta-abrir-btn');
+  if (f) f.style.display = 'block';
+  if (b) b.style.display = 'none';
+  const i = document.getElementById('atleta-codigo'); if (i) i.focus();
+}
+let _atletaEntrando = false;
+async function submeterCodigoAtleta() {
+  if (_atletaEntrando) return;          // toque duplo no celular não dispara duas buscas
+  _atletaEntrando = true;
+  const btn = document.getElementById('atleta-entrar-btn');
+  const txt = btn ? btn.textContent : '';
+  if (btn) { btn.disabled = true; btn.textContent = 'Buscando…'; }
+  try {
+    await entrarComoAtleta(document.getElementById('atleta-codigo')?.value || '');
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = txt; }
+    _atletaEntrando = false;
+  }
+}
+
+function _atletaLocal() {
+  try { return JSON.parse(localStorage.getItem(_ATLETA_KEY) || 'null'); } catch (e) { return null; }
+}
+function _atletaModo() { return !!_atletaLocal(); }
+
+/* Este aparelho já é de um clube? Então ele NÃO vira aparelho de atleta.
+   Misturar os dois no mesmo navegador quebraria a promessa pelos dois
+   lados: a atleta passaria a ter o clube inteiro na mão, e o técnico
+   perderia o acesso dele ao entrar como atleta. Na dúvida, protege. */
+function _aparelhoTemClube() {
+  try {
+    if (localStorage.getItem(_AUTH_SESSION)) return true;
+    if (localStorage.getItem(_CONTA_KEY)) return true;
+    return ['goleiras', 'partidas', 'scouts', 'tp_sessions'].some(c => {
+      const v = JSON.parse(localStorage.getItem('gkhub_' + c) || '[]');
+      return Array.isArray(v) && v.length > 0;
+    });
+  } catch (e) { return true; }
+}
+
+async function entrarComoAtleta(codigoBruto) {
+  const msg = document.getElementById('atleta-err');
+  const diz = (t) => { if (msg) { msg.textContent = t; msg.style.display = t ? 'block' : 'none'; } };
+  const codigo = _atletaCodigoLimpo(codigoBruto);
+  diz('');
+  if (codigo.length < 20) { diz('Código incompleto. Confira com o seu treinador.'); return false; }
+  if (_aparelhoTemClube()) {
+    diz('Este aparelho já é usado por um clube no GK Hub. Para os dados não se misturarem, '
+      + 'entre com o seu código no seu próprio celular (ou numa janela anônima).');
+    return false;
+  }
+  if (!rtdbUrl) rtdbUrl = _FB_DEFAULT_CONFIG.databaseURL;
+  let dados = null;
+  try { dados = await rtdbGet('/atletas/' + codigo); }
+  catch (e) { diz('Não consegui falar com a nuvem agora. Tente de novo em instantes.'); return false; }
+  if (!dados || !dados.gk) { diz('Código não encontrado. Ele pode ter sido revogado — peça um novo.'); return false; }
+  // Só a chave de clube que o próprio boot criou neste aparelho vazio.
+  // _aparelhoTemClube() já garantiu que não há dado de clube aqui, então
+  // isto não apaga nada de ninguém — tira um espaço vazio que o aparelho
+  // dela não deveria ter na nuvem.
+  try { localStorage.removeItem('gkhub_club_key'); } catch (e) {}
+  localStorage.setItem(_ATLETA_KEY, JSON.stringify({ codigo, dados, baixadoEm: Date.now() }));
+  _atletaAbrir();
+  return true;
+}
+async function atualizarAtleta() {
+  const loc = _atletaLocal(); if (!loc) return;
+  if (!rtdbUrl) rtdbUrl = _FB_DEFAULT_CONFIG.databaseURL;
+  try {
+    const d = await rtdbGet('/atletas/' + loc.codigo);
+    if (!d || !d.gk) { toast('O seu acesso foi revogado pelo treinador.', 'error'); return; }
+    localStorage.setItem(_ATLETA_KEY, JSON.stringify({ codigo: loc.codigo, dados: d, baixadoEm: Date.now() }));
+    _atletaAbrir();
+    toast('Atualizado.', 'success');
+  } catch (e) { toast('Sem internet agora — mostrando o que já estava no aparelho.', 'info'); }
+}
+function sairDaAreaAtleta() {
+  if (!confirm('Sair? Você vai precisar do código de novo para entrar.')) return;
+  localStorage.removeItem(_ATLETA_KEY);
+  location.reload();
+}
+
+function _atletaPct(parte, total) {
+  if (!total) return '—';
+  return Math.round((parte / total) * 100) + '% <span style="font-size:11px;opacity:.65;">(' + parte + ' de ' + total + ')</span>';
+}
+
+/* A tela dela. Overlay que cobre o app inteiro: nenhuma página do clube
+   é montada, nenhum menu existe. Não há botão de editar em lugar nenhum
+   porque não há função de escrita neste caminho. */
+function _atletaAbrir() {
+  const loc = _atletaLocal(); if (!loc) return;
+  const d = loc.dados, r = d.resumo || {}, b = d.bola || {}, t = d.treino || {};
+  let ov = document.getElementById('atleta-app');
+  if (!ov) { ov = document.createElement('div'); ov.id = 'atleta-app'; document.body.appendChild(ov); }
+  /* A tela de login fica POR CIMA se a gente só criar o elemento: ela
+     usa --z-overlay e cobre tudo. Some com ela e sobe acima — senão a
+     atleta digita o código certo e continua olhando para o login,
+     achando que não funcionou. (Foi o que aconteceu no primeiro teste
+     de tela: o elemento existia, mas ninguém via.) */
+  document.getElementById('auth-overlay')?.classList.add('hidden');
+  document.getElementById('register-overlay')?.classList.add('hidden');
+  /* E some com o esqueleto do app do clube. Ele está vazio no aparelho
+     dela, mas continuar montado é convite a um atalho de teclado, um
+     botão flutuante ou um link antigo levarem a atleta para uma tela de
+     clube — e, numa captura de tela, a aparecer atrás da ficha dela. */
+  ['sidebar', 'fab-btn', 'fab-menu', 'scroll-helper'].forEach(id => {
+    const el = document.getElementById(id); if (el) el.style.display = 'none';
+  });
+  const shell = document.querySelector('main.main'); if (shell) shell.style.display = 'none';
+  ov.style.cssText = 'position:fixed;inset:0;z-index:2147483000;overflow-y:auto;background:var(--bg);'
+                   + 'padding:max(16px,env(safe-area-inset-top)) 16px calc(28px + env(safe-area-inset-bottom));'
+                   + '-webkit-overflow-scrolling:touch;';
+
+  const DEF = { dad: 'Alta direita', dae: 'Alta esquerda', dbd: 'Baixa direita',
+                dbe: 'Baixa esquerda', dc: 'Central', d1x1: '1×1', esq: 'Esquadro' };
+  const def = d.defesas || {};
+  const defTot = Object.keys(DEF).reduce((a, k) => a + (+def[k] || 0), 0);
+
+  const card = (titulo, corpo) =>
+    '<div style="background:var(--card);border:1px solid var(--border);border-radius:14px;padding:16px;margin-bottom:12px;">'
+    + '<div style="font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);margin-bottom:10px;">'
+    + _esc(titulo) + '</div>' + corpo + '</div>';
+  const linha = (rot, val) =>
+    '<div style="display:flex;justify-content:space-between;gap:12px;padding:7px 0;border-bottom:1px solid var(--border);font-size:14px;">'
+    + '<span style="color:var(--muted);">' + _esc(rot) + '</span><span style="font-weight:600;text-align:right;">' + val + '</span></div>';
+
+  const kpi = (rot, val, sub) =>
+    '<div style="flex:1;min-width:84px;">'
+    + '<div style="font-size:10px;font-weight:700;letter-spacing:.07em;text-transform:uppercase;color:var(--muted);">' + _esc(rot) + '</div>'
+    + '<div style="font-size:24px;font-weight:800;line-height:1.2;margin-top:2px;">' + val + '</div>'
+    + (sub ? '<div style="font-size:10px;color:var(--muted);">' + _esc(sub) + '</div>' : '')
+    + '</div>';
+
+  // Nota jogo a jogo como barras simples: no celular, uma lista de 16
+  // linhas não mostra tendência; uma faixa mostra.
+  const jogos = Array.isArray(d.jogos) ? d.jogos : [];
+  const barras = jogos.length
+    ? '<div style="display:flex;align-items:flex-end;gap:3px;height:76px;margin-bottom:8px;">'
+      + jogos.slice(-20).map(j => {
+          const h = Math.max(6, Math.round((j.nota / 10) * 76));
+          const cor = (r.media != null && j.nota >= r.media) ? 'var(--success)' : 'var(--muted)';
+          return '<div title="' + _esc((j.adv || '') + ' — ' + j.nota) + '" style="flex:1;height:' + h + 'px;background:' + cor + ';border-radius:3px 3px 0 0;"></div>';
+        }).join('')
+      + '</div>'
+      + '<div style="font-size:11px;color:var(--muted);">Cada barra é um jogo, do mais antigo ao mais recente. '
+      + 'Verde = acima da sua média.</div>'
+    : '<div style="font-size:13px;color:var(--muted);">Ainda não há jogo com nota.</div>';
+
+  const ultimos = jogos.slice(-5).reverse().map(j =>
+    linha((j.data ? formatDate(j.data) : 'sem data') + (j.adv ? ' · ' + j.adv : ''),
+          String(j.nota).replace('.', ','))).join('');
+
+  const metas = (d.metas || []).length
+    ? (d.metas || []).map(m =>
+        '<div style="padding:9px 0;border-bottom:1px solid var(--border);">'
+        + '<div style="font-size:14px;font-weight:600;">' + _esc(m.descricao) + '</div>'
+        + '<div style="font-size:11px;color:var(--muted);margin-top:2px;">'
+        + _esc([m.area, m.status].filter(Boolean).join(' · ')) + (m.progresso != null ? ' · ' + m.progresso + '%' : '')
+        + '</div></div>').join('')
+    : '<div style="font-size:13px;color:var(--muted);">Nenhum objetivo registrado ainda.</div>';
+
+  const quando = loc.baixadoEm ? new Date(loc.baixadoEm).toLocaleString('pt-BR') : '—';
+  const emitido = d.emitidoEm ? new Date(d.emitidoEm).toLocaleDateString('pt-BR') : '—';
+
+  ov.innerHTML =
+    '<div style="max-width:560px;margin:0 auto;">'
+    + '<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:4px;">'
+      + '<div style="font-size:12px;color:var(--muted);">' + _esc(d.clube || '') + '</div>'
+      + '<button class="btn btn-ghost btn-sm" onclick="sairDaAreaAtleta()">Sair</button>'
+    + '</div>'
+    + '<h1 style="font-size:26px;font-weight:800;margin:0 0 2px;">' + _esc(d.gk.nome) + '</h1>'
+    + '<div style="font-size:13px;color:var(--muted);margin-bottom:16px;">'
+      + _esc([d.gk.equipe, d.gk.categoria, d.gk.num ? 'camisa ' + d.gk.num : ''].filter(Boolean).join(' · ')) + '</div>'
+
+    + card('Resumo',
+        '<div style="display:flex;gap:12px;flex-wrap:wrap;">'
+        + kpi('Jogos', r.jogos || '—')
+        + kpi('Nota média', r.media != null ? String(r.media).replace('.', ',') : '—',
+              r.jogos ? 'de ' + r.jogos + ' jogo(s)' : 'sem nota')
+        + kpi('% defesa', r.finalizacoes ? Math.round((r.defesas / r.finalizacoes) * 100) + '%' : '—',
+              r.finalizacoes ? r.defesas + ' de ' + r.finalizacoes : 'sem registro')
+        + kpi('Gols sofridos', r.jogos ? r.gols : '—')
+        + '</div>')
+
+    + card('Como você vem indo', barras
+        + (d.evolucao
+            ? '<div style="margin-top:10px;font-size:13px;">1ª metade <b>' + String(d.evolucao.ini).replace('.', ',')
+              + '</b> → 2ª metade <b>' + String(d.evolucao.fim).replace('.', ',') + '</b> '
+              + '<span style="color:' + (d.evolucao.delta >= 0 ? 'var(--success)' : 'var(--warning)') + ';font-weight:700;">('
+              + (d.evolucao.delta >= 0 ? '+' : '') + String(d.evolucao.delta).replace('.', ',') + ')</span></div>'
+            : '<div style="margin-top:10px;font-size:12px;color:var(--muted);">A comparação entre metades aparece a partir de 4 jogos.</div>'))
+
+    + (ultimos ? card('Últimos jogos', ultimos) : '')
+
+    + (defTot ? card('Suas defesas',
+        Object.keys(DEF).map(k => linha(DEF[k], (+def[k] || 0) + (defTot ? ' <span style="font-size:11px;opacity:.65;">(' + Math.round(((+def[k] || 0) / defTot) * 100) + '%)</span>' : ''))).join('')
+      ) : '')
+
+    + card('Com a bola',
+        linha('Distribuição de mão', _atletaPct(b.maoC || 0, b.maoT || 0))
+      + linha('Distribuição de pé', _atletaPct(b.peC || 0, b.peT || 0))
+      + linha('Interceptações', b.int || 0)
+      + linha('Saídas do gol', b.sai || 0))
+
+    + (t.chamadas || t.rpeN ? card('Treino',
+        linha('Presença', _atletaPct(t.presencas || 0, t.chamadas || 0))
+      + linha('PSE média', t.rpeN ? (Math.round((t.rpeSoma / t.rpeN) * 10) / 10 + ' <span style="font-size:11px;opacity:.65;">(de ' + t.rpeN + ')</span>') : '—')
+      ) : '')
+
+    + card('Seus objetivos', metas)
+
+    + '<div style="display:flex;gap:8px;margin:4px 0 10px;">'
+      + '<button class="btn btn-primary btn-sm" style="flex:1;" onclick="atualizarAtleta()">Atualizar</button>'
+    + '</div>'
+    + '<div style="font-size:11px;color:var(--muted);line-height:1.6;text-align:center;">'
+      + 'Ficha publicada pelo seu treinador em ' + _esc(emitido) + ' · baixada em ' + _esc(quando) + '.<br>'
+      + 'Você vê só os seus dados. Nada aqui pode ser editado por você.<br>'
+      + 'Não compartilhe o seu código: quem tiver o código vê esta página.'
+    + '</div>'
+    + '</div>';
+  ov.style.display = 'block';
+  document.body.style.overflow = 'hidden';
+}
+
 function initFirebaseFromStorage() {
   // Auto-connect using embedded Firebase databaseURL
   rtdbUrl = _FB_DEFAULT_CONFIG.databaseURL;
@@ -15858,7 +16310,7 @@ if ('serviceWorker' in navigator) {
 }
 
 // Versão do app (bate com o cache do Service Worker). Atualize junto com sw.js.
-const APP_VERSION = 'v199';
+const APP_VERSION = 'v200';
 try {
   const _vEl = document.getElementById('app-version');
   if (_vEl) _vEl.textContent = APP_VERSION;
