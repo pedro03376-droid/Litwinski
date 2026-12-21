@@ -2277,15 +2277,25 @@ select.form-select {
   --glass-bg:    rgba(15, 23, 42, .76);
   --glass-bg-hi: rgba(30, 41, 59, .86);   /* hover/pressionado */
   --glass-brd:   rgba(255, 255, 255, .12);
-  --glass-luz:   rgba(255, 255, 255, .16); /* fio de luz na borda de cima */
   --glass-fx:    blur(22px) saturate(180%);
+  /* Espessura. Uma peça de vidro tem a quina de cima iluminada e a de
+     baixo na sombra — é essa diferença que o olho lê como "tem corpo",
+     em vez de "é um retângulo translúcido".
+     As duas linhas ficam na BORDA, nunca sob o texto: mexer no fundo
+     atrás das letras derrubaria o contraste medido logo acima. */
+  --glass-topo:  rgba(255, 255, 255, .22);
+  --glass-base:  rgba(0, 0, 0, .28);
 }
 body.theme-light {
   --glass-bg:    rgba(255, 255, 255, .76);   /* ver nota no tema escuro */
   --glass-bg-hi: rgba(255, 255, 255, .90);
   --glass-brd:   rgba(15, 23, 42, .10);
-  --glass-luz:   rgba(255, 255, 255, .70);
   --glass-fx:    blur(22px) saturate(170%);
+  /* No claro a luz vem de cima do mesmo jeito, mas o contraste do
+     ambiente é outro: a quina de cima quase branca e a de baixo um
+     cinza discreto. O preto do tema escuro aqui viraria sujeira. */
+  --glass-topo:  rgba(255, 255, 255, .85);
+  --glass-base:  rgba(15, 23, 42, .12);
 }
 
 /* Só entra onde o navegador sabe desfocar o fundo. Sem @supports, quem não
@@ -2301,9 +2311,22 @@ body.theme-light {
   }
   /* A borda de cima mais clara que o resto é o que lê como "quina de vidro".
      É a diferença entre um painel translúcido e uma peça com espessura. */
-  .topbar { border-bottom: 1px solid var(--glass-brd); box-shadow: inset 0 1px 0 var(--glass-luz); }
+  .topbar { border-bottom: 1px solid var(--glass-brd); }
   .sidebar { border-right: 1px solid var(--glass-brd); }
-  .mc-sticky-bar { border-bottom: 1px solid var(--glass-brd); box-shadow: inset 0 1px 0 var(--glass-luz); }
+  .mc-sticky-bar { border-bottom: 1px solid var(--glass-brd); }
+
+  /* A barra ganha a quina escura embaixo também: com luz em cima e
+     sombra embaixo, ela deixa de ser um retângulo e passa a ter corpo.
+     São duas linhas de 1px — não encostam no texto, então o contraste
+     medido lá em cima continua valendo. */
+  .topbar, .mc-sticky-bar {
+    box-shadow: inset 0 1px 0 var(--glass-topo), inset 0 -1px 0 var(--glass-base);
+  }
+  /* No menu lateral a luz é vertical: a quina interna acesa e a externa
+     na sombra, como quem olha a peça de lado. */
+  .sidebar {
+    box-shadow: inset -1px 0 0 var(--glass-base), inset 1px 0 0 var(--glass-topo);
+  }
 
   /* ── Botões neutros ─────────────────────────────────────────────── */
   .btn-secondary, .btn-ghost, .btn-icon, .topbar-icon-btn,
@@ -2312,6 +2335,8 @@ body.theme-light {
     border: 1px solid var(--glass-brd);
     backdrop-filter: var(--glass-fx);
     -webkit-backdrop-filter: var(--glass-fx);
+    /* Mesma espessura das barras, na escala do botão. */
+    box-shadow: inset 0 1px 0 var(--glass-topo), inset 0 -1px 0 var(--glass-base);
   }
   @media (hover: hover) and (pointer: fine) {
     .btn-secondary:hover, .btn-ghost:hover, .btn-icon:hover, .topbar-icon-btn:hover,
@@ -2319,6 +2344,16 @@ body.theme-light {
       background: var(--glass-bg-hi);
       border-color: var(--border-h);
     }
+  }
+  /* Pressionado: o vidro "afunda". A luz de cima some, a sombra passa
+     para dentro e o fundo fecha um pouco. É o toque que falta para o
+     botão responder como peça física em vez de mudar de cor.
+     Transform não entra aqui: mover o botão sob o dedo atrapalha quem
+     tem tremor, e no Match Center o toque é em corrida. */
+  .btn-secondary:active, .btn-ghost:active, .btn-icon:active,
+  .topbar-icon-btn:active, .dash-period-btn:not(.active):active {
+    background: var(--glass-bg-hi);
+    box-shadow: inset 0 2px 4px var(--glass-base);
   }
 
   /* Desfocar o fundo custa caro em tela de celular, e o celular é onde o app
