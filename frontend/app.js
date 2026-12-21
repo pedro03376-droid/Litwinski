@@ -3139,7 +3139,7 @@ function _aiRenderResult(a, bodyEl, scoreLabel, opts) {
   bodyEl.innerHTML = `
     <div style="display:flex;align-items:center;gap:10px;margin-bottom:14px;">
       <div style="font-size:12px;color:var(--muted);">${scoreLabel || 'Nota geral da IA'}</div>
-      <div style="font-size:22px;font-weight:800;color:${igdColor((a.overallScore || 0) * 10)};">${a.overallScore ?? '—'}<span style="font-size:13px;color:var(--muted);">/10</span></div>
+      ${_iaNotaHTML(a.overallScore)}
     </div>
     ${sec('💪', 'Pontos fortes', a.strengths, 'var(--success)')}
     ${sec('🎯', 'Pontos de atenção', a.attentionPoints, 'var(--warning)')}
@@ -3147,6 +3147,40 @@ function _aiRenderResult(a, bodyEl, scoreLabel, opts) {
     ${trainHtml}
     <div style="font-size:11px;color:var(--muted);margin-top:8px;border-top:1px solid var(--border);padding-top:8px;">${opts.savedAt ? 'Gerado em ' + opts.savedAt + ' · ' : ''}IA (Gemini). Use como apoio à decisão técnica.</div>`;
 }
+/* A nota da IA é OPINIÃO do modelo, não medida — mas tem de chegar na
+   escala que a tela promete. Chegou "81" numa tela que escreve "/10", e
+   o app imprimiu "81/10": o prompt pedia um número sem dizer a escala e
+   o IGD (que vai até 100) estava no contexto logo ao lado, então o
+   modelo copiou aquela escala.
+
+   O conserto de raiz está no prompt do worker, mas o app não pode
+   depender disso: o worker é publicado à mão e pode estar numa versão
+   antiga a qualquer momento. Então a tela confere o que recebe.
+
+   0 a 10 passa. Entre 10 e 100 é claramente a escala do IGD e vira
+   nota sobre 10 (81 → 8,1). Qualquer outra coisa não é nota e não
+   vira número nenhum: melhor um traço do que um número inventado. */
+function _iaNota(v) {
+  // Number(null) é 0, e Number('') também. Sem esta linha, "a IA não
+  // mandou nota" virava "0,0/10" na tela — um zero inventado, que é
+  // justamente o que o app não faz em lugar nenhum.
+  if (v === null || v === undefined || v === '' || typeof v === 'boolean') return null;
+  const n = Number(v);
+  if (!isFinite(n) || n < 0) return null;
+  if (n <= 10) return Math.round(n * 10) / 10;
+  if (n <= 100) return Math.round(n) / 10;
+  return null;
+}
+function _iaNotaHTML(v) {
+  const n = _iaNota(v);
+  if (n === null) {
+    return '<div style="font-size:13px;color:var(--muted);" title="A IA não devolveu uma nota numa escala válida.">sem nota</div>';
+  }
+  return '<div style="font-size:22px;font-weight:800;color:' + igdColor(n * 10) + ';">'
+       + String(n.toFixed(1)).replace('.', ',')
+       + '<span style="font-size:13px;color:var(--muted);">/10</span></div>';
+}
+
 let _AI_SUGG_CACHE = [];
 // Histórico de análises IA (local + Central de Relatórios)
 function _saveAIAnalysis(scope, gkId, analysis, label) {
@@ -16310,7 +16344,7 @@ if ('serviceWorker' in navigator) {
 }
 
 // Versão do app (bate com o cache do Service Worker). Atualize junto com sw.js.
-const APP_VERSION = 'v200';
+const APP_VERSION = 'v201';
 try {
   const _vEl = document.getElementById('app-version');
   if (_vEl) _vEl.textContent = APP_VERSION;

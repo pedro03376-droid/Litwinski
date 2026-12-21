@@ -72,10 +72,27 @@ function buildPrompt(ctx){
     + 'defesasPorZona e golsPorOrigem (identifique a ZONA MAIS FRÁGIL e cite-a), precisaoDistribuicaoPct, interceptacoes/saidasDoGol (comando de área), '
     + 'tempoReacaoMs (reflexo/decisão) e dimensoesIGD. '
     + 'Regras: seja concreto (cite números e a zona/origem específica); trainingSuggestions devem ser EXERCÍCIOS acionáveis (o quê, foco e volume), não conselhos genéricos; adapte à modalidade e ao naipe. '
+    // A escala precisa estar escrita. Sem isso o modelo copiava a escala
+    // do IGD (0 a 100) que vem nos DADOS, e a tela — que escreve "/10" —
+    // mostrava "81/10" para o técnico.
+    + 'overallScore é uma nota de 0 a 10, com UMA casa decimal (ex.: 8.1). NÃO use a escala 0–100 do IGD nem de nenhum outro índice dos DADOS. '
     + 'Responda SOMENTE com JSON válido no formato: {"overallScore":number,"strengths":[string],"attentionPoints":[string],"evolutionNotes":[string],"trainingSuggestions":[string]}. Em português do Brasil. Sem texto fora do JSON.\n\nDADOS:\n'
     + JSON.stringify(ctx||{}).slice(0,6000);
 }
-function coerce(obj){const arr=v=>Array.isArray(v)?v.filter(x=>typeof x==='string'&&x.trim()):[];let s=Number(obj&&obj.overallScore);if(!isFinite(s))s=null;return{overallScore:s,strengths:arr(obj&&obj.strengths),attentionPoints:arr(obj&&obj.attentionPoints),evolutionNotes:arr(obj&&obj.evolutionNotes),trainingSuggestions:arr(obj&&obj.trainingSuggestions)};}
+// Mesma regra de escala do app (_iaNota), aqui também: pedir no prompt
+// não garante nada — modelo erra. 0–10 passa; 10–100 é a escala do IGD
+// e vira nota sobre 10; o resto não é nota e volta como null.
+function notaNaEscala(v){
+  // Number(null) e Number('') são 0: sem esta linha, "a IA não mandou
+  // nota" viraria a nota zero.
+  if (v === null || v === undefined || v === '' || typeof v === 'boolean') return null;
+  const n = Number(v);
+  if (!isFinite(n) || n < 0) return null;
+  if (n <= 10) return Math.round(n * 10) / 10;
+  if (n <= 100) return Math.round(n) / 10;
+  return null;
+}
+function coerce(obj){const arr=v=>Array.isArray(v)?v.filter(x=>typeof x==='string'&&x.trim()):[];return{overallScore:notaNaEscala(obj&&obj.overallScore),strengths:arr(obj&&obj.strengths),attentionPoints:arr(obj&&obj.attentionPoints),evolutionNotes:arr(obj&&obj.evolutionNotes),trainingSuggestions:arr(obj&&obj.trainingSuggestions)};}
 
 // Busca a lista viva de modelos da conta (só os que fazem generateContent),
 // já ordenada com os "flash" na frente (mais rápidos/baratos).
