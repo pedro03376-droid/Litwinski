@@ -2367,6 +2367,69 @@ body.theme-light {
   }
 }
 
+/* ════════════════════════════════════════════════════════════════════
+   REFRAÇÃO · a lente
+   ────────────────────────────────────────────────────────────────────
+   Blur faz vidro fosco. O que faz vidro de VERDADE é a refração: a peça
+   puxa e torce o que está atrás dela, e a quina pega luz. É o filtro
+   SVG #gk-refracao (em index.html) empurrando o fundo antes do blur.
+
+   Por que o blur continua alto. A receita do app foi MEDIDA: tinta .76
+   e blur 22 deixam o pior caso real em 4,92:1. O deslocamento embaralha
+   um fundo já borrado, então a luminância atrás do texto não muda — a
+   lente aparece na quina, onde o fundo ainda tem o que torcer. Baixar o
+   blur para 2px daria uma lente espetacular e um texto ilegível.
+
+   Suporte. Chrome e Edge aplicam url() em backdrop-filter. Safari e
+   Firefox não: a declaração inteira cai e sobra a -webkit-, que vem
+   ANTES de propósito e traz o vidro liso de hoje. Nunca fica sem blur.
+
+   O anel especular fica só nos BOTÕES. Numa barra que atravessa a tela
+   inteira, um fio de luz de 1,5px nas laterais não se lê; no botão
+   redondo, é ele que dá o brilho de quina. E é CSS puro, sem custo:
+   no celular, onde o filtro não roda, o botão ainda ganha o anel.
+   ════════════════════════════════════════════════════════════════════ */
+@supports ((backdrop-filter: url(#gk-refracao)) and ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)))) {
+  .topbar, .sidebar, .mc-sticky-bar,
+  .btn-secondary, .btn-ghost, .btn-icon, .topbar-icon-btn,
+  .dash-period-btn:not(.active) {
+    -webkit-backdrop-filter: var(--glass-fx);
+    backdrop-filter: url(#gk-refracao) var(--glass-fx);
+  }
+  /* O celular já desliga o filtro dos botões (ver nota acima): sem isto,
+     a regra de refração o ligaria de volta justamente onde ele pesa. */
+  @media (max-width: 768px) {
+    .btn-secondary, .btn-ghost, .btn-icon, .dash-period-btn:not(.active) {
+      backdrop-filter: none; -webkit-backdrop-filter: none;
+    }
+  }
+}
+
+/* Anel especular dos botões. ::after porque ::before já é o brilho de
+   toque. A máscara vaza o miolo e deixa só a moldura de 1,5px. */
+.btn-secondary::after, .btn-ghost::after, .btn-icon::after,
+.topbar-icon-btn::after, .dash-period-btn:not(.active)::after {
+  content: ''; position: absolute; inset: 0; border-radius: inherit;
+  pointer-events: none;
+  background:
+    linear-gradient(140deg, var(--glass-topo) 0%, rgba(255,255,255,0) 34%),
+    linear-gradient(320deg, rgba(255,255,255,.14) 0%, rgba(255,255,255,0) 30%);
+  padding: 1.5px;
+  -webkit-mask: linear-gradient(#000,#000) content-box, linear-gradient(#000,#000);
+  mask: linear-gradient(#000,#000) content-box, linear-gradient(#000,#000);
+  -webkit-mask-composite: destination-out;
+  mask-composite: exclude;
+}
+body.theme-light .btn-secondary::after,
+body.theme-light .btn-ghost::after,
+body.theme-light .btn-icon::after,
+body.theme-light .topbar-icon-btn::after,
+body.theme-light .dash-period-btn:not(.active)::after {
+  background:
+    linear-gradient(140deg, rgba(255,255,255,.95) 0%, rgba(255,255,255,0) 34%),
+    linear-gradient(320deg, rgba(15,23,42,.10) 0%, rgba(15,23,42,0) 30%);
+}
+
 /* Quem pediu menos transparência no sistema recebe superfície sólida.
    Translucidez é desconforto real para parte das pessoas, não só gosto. */
 @media (prefers-reduced-transparency: reduce) {
