@@ -2368,42 +2368,27 @@ body.theme-light {
 }
 
 /* ════════════════════════════════════════════════════════════════════
-   REFRAÇÃO · a lente
+   REFRAÇÃO · medida, pesada e removida
    ────────────────────────────────────────────────────────────────────
-   Blur faz vidro fosco. O que faz vidro de VERDADE é a refração: a peça
-   puxa e torce o que está atrás dela, e a quina pega luz. É o filtro
-   SVG #gk-refracao (em index.html) empurrando o fundo antes do blur.
+   Aqui existiu um filtro SVG (feTurbulence + feDisplacementMap) que
+   empurrava o fundo antes do blur: refração de verdade, a peça puxando
+   e torcendo o que está atrás.
 
-   Por que o blur continua alto. A receita do app foi MEDIDA: tinta .76
-   e blur 22 deixam o pior caso real em 4,92:1. O deslocamento embaralha
-   um fundo já borrado, então a luminância atrás do texto não muda — a
-   lente aparece na quina, onde o fundo ainda tem o que torcer. Baixar o
-   blur para 2px daria uma lente espetacular e um texto ilegível.
+   Foi tirado por MEDIÇÃO, não por gosto. No Match Center, em viewport
+   de celular e CPU 4x mais lenta, cinco execuções de cada variante
+   durante uma rolagem de 3 s:
 
-   Suporte. Chrome e Edge aplicam url() em backdrop-filter. Safari e
-   Firefox não: a declaração inteira cai e sobra a -webkit-, que vem
-   ANTES de propósito e traz o vidro liso de hoje. Nunca fica sem blur.
+       com refração   353, 364, 374, 450, 478 ms de tarefa
+       sem refração   162, 185, 210, 330, 351 ms
 
-   O anel especular fica só nos BOTÕES. Numa barra que atravessa a tela
-   inteira, um fio de luz de 1,5px nas laterais não se lê; no botão
-   redondo, é ele que dá o brilho de quina. E é CSS puro, sem custo:
-   no celular, onde o filtro não roda, o botão ainda ganha o anel.
+   +63% de trabalho na linha principal, na única tela que roda ao vivo
+   com o jogo correndo — onde um engasgo custa um lance não registrado.
+   E o ganho visual era pequeno: o fundo do app é escuro e liso, e lente
+   não tem o que torcer sobre superfície lisa.
+
+   O ANEL ESPECULAR ficou. Ele é CSS puro, estava presente nos dois
+   lados da medição e é justamente a parte que se vê.
    ════════════════════════════════════════════════════════════════════ */
-@supports ((backdrop-filter: url(#gk-refracao)) and ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)))) {
-  .topbar, .sidebar, .mc-sticky-bar,
-  .btn-secondary, .btn-ghost, .btn-icon, .topbar-icon-btn,
-  .dash-period-btn:not(.active) {
-    -webkit-backdrop-filter: var(--glass-fx);
-    backdrop-filter: url(#gk-refracao) var(--glass-fx);
-  }
-  /* O celular já desliga o filtro dos botões (ver nota acima): sem isto,
-     a regra de refração o ligaria de volta justamente onde ele pesa. */
-  @media (max-width: 768px) {
-    .btn-secondary, .btn-ghost, .btn-icon, .dash-period-btn:not(.active) {
-      backdrop-filter: none; -webkit-backdrop-filter: none;
-    }
-  }
-}
 
 /* Anel especular dos botões. ::after porque ::before já é o brilho de
    toque. A máscara vaza o miolo e deixa só a moldura de 1,5px. */
