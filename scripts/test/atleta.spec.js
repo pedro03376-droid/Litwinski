@@ -46,17 +46,12 @@ const NUVEM = `
   window._me = function () { return { uid: 'uid-do-tecnico', email: 'tecnico@clube' }; };
 `;
 
-/* Semente sem sessão, para a tela de login aparecer de verdade.
-
-   O guard em sessionStorage não é detalhe: o script de semeadura roda a
-   CADA navegação, recarregar incluído. Sem ele, o reload limpava o
-   localStorage e o teste de "ela continua dentro ao reabrir" media o
-   próprio teste apagando a ficha, não o app perdendo-a. */
+// Semente sem sessão, para a tela de login aparecer de verdade. Roda a
+// cada navegação, recarregar incluído — por isso o teste de reabertura
+// repõe a ficha da atleta depois do reload.
 function semSessao() {
   const base = semente({ goleiras: 0, partidas: 0 });
   return { arg: { legal: base.arg.legal }, fn: function (o) {
-    if (sessionStorage.getItem('__semeado')) return;
-    sessionStorage.setItem('__semeado', '1');
     localStorage.clear();
     localStorage.setItem('gkhub_legal', JSON.stringify({ v: o.legal, at: new Date().toISOString() }));
     localStorage.setItem('gkhub_onboarded', '1');
@@ -241,14 +236,30 @@ module.exports = async function () {
     ok('os únicos botões dela são atualizar e sair',
        escrita.botoes.every(b => /atualizar|sair/i.test(b)), escrita.botoes.join(' | '));
 
-    // ── Recarregar: ela continua dentro, sem digitar o código ────────
+    /* ── Reabrir o app: ela continua dentro, sem digitar o código ────
+       O que importa aqui é o BOOT: com a ficha guardada no aparelho,
+       initAuth tem de abrir a tela dela em vez da tela de login.
+
+       A ficha é salva de novo depois do reload de propósito. O script
+       de semeadura do teste roda a cada navegação e limpa o
+       localStorage; antes isso era contornado com um guard em
+       sessionStorage, que passava aqui e FALHAVA no CI, porque o
+       Chromium de lá trata armazenamento em file:// de outro jeito.
+       O teste media o próprio arnês, não o app. Agora o estado é
+       reposto explicitamente e o que se verifica é só o boot. */
+    const fichaSalva = await tel.evaluate(() => localStorage.getItem('gkhub_atleta'));
     await tel.reload();
     await tel.evaluate(NUVEM);
-    await tel.evaluate((s) => { window.__nuvem.dados = JSON.parse(s); }, nuvemSerializada);
+    await tel.evaluate((a) => {
+      localStorage.setItem('gkhub_atleta', a.ficha);
+      window.__nuvem.dados = JSON.parse(a.nuvem);
+    }, { ficha: fichaSalva, nuvem: nuvemSerializada });
     await tel.evaluate(() => initAuth());
     await assentar(tel);
     ok('ao reabrir o app, ela continua dentro sem digitar o código de novo',
        await tel.evaluate(() => !!document.getElementById('atleta-app')), 'caiu para o login');
+    ok('…e o app NÃO volta a pedir o código', await tel.evaluate(
+       () => document.getElementById('auth-overlay').classList.contains('hidden')), 'pediu o código de novo');
 
     // ── Sem internet, ela ainda vê o que baixou ──────────────────────
     const offline = await tel.evaluate(async () => {
